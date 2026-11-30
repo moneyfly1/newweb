@@ -298,6 +298,7 @@
 </template>
 <script setup lang="ts">
 import { ref, computed, onMounted, onActivated, onUnmounted, nextTick, watch } from 'vue'
+import { maskSubscriptionUrl, buildSubscriptionUrl } from '@/utils/subscriptionUrl'
 import { useMessage } from 'naive-ui'
 import {
   WalletOutline, RibbonOutline, CartOutline, LinkOutline,
@@ -306,7 +307,6 @@ import {
 } from '@vicons/ionicons5'
 import { getDashboardInfo, checkIn, getCheckInStatus, getCheckInHistory } from '@/api/user'
 import { listPublicAnnouncements, getPublicConfig } from '@/api/common'
-import { resolvePanDownloadUrl } from '@/utils/githubDownload'
 import { listOrders } from '@/api/order'
 import { getSubscription } from '@/api/subscription'
 import { copyToClipboard as clipboardCopy } from '@/utils/clipboard'
@@ -314,6 +314,7 @@ import { formatCurrency, formatAmount } from '@/utils/amount'
 import { formatDate } from '@/utils/date'
 import { usePullRefresh } from '@/composables/usePullRefresh'
 import { useCountUp } from '@/composables/useCountUp'
+import { useClientDownloads } from '@/composables/useClientDownloads'
 
 const message = useMessage()
 
@@ -345,12 +346,12 @@ const protocolExcludeOptions = [
   { label: 'WireGuard', value: 'wireguard' },
 ]
 
-function maskUrl(url: string) {
-  if (!url || url.length < 20) return '••••••••'
-  return url.substring(0, 20) + '••••••••' + url.substring(url.length - 6)
-}
+// 订阅地址工具统一在 utils/subscriptionUrl.ts（与订阅页共用同一实现）
+const maskUrl = maskSubscriptionUrl
 const clientConfig = ref<Record<string, string>>({})
-const activeClientTab = ref('windows')
+// 客户端下载数据/交互统一在 composables/useClientDownloads.ts（与帮助页共用同一实现）
+const { hasAnyClientUrl, currentClientTabLabel, activeClientTab, clientTabs, handleClientClick, downloadingKey } =
+  useClientDownloads(clientConfig)
 const checkinStatus = ref<any>({})
 const checkinHistory = ref<any[]>([])
 const loadCheckinHistory = async () => {
@@ -375,159 +376,9 @@ async function handleCheckIn() {
   finally { checkinLoading.value = false }
 }
 
-interface DashClient {
-  key: string
-  name: string
-  icon: string
-  iconUrl?: string
-  clientKey?: string
-  armKey?: string
-  chip?: string
-  /** 自研客户端：仪表盘优先展示并标注推荐 */
-  self?: boolean
-}
-
-const allClients: Record<'windows' | 'android' | 'macos' | 'ios', DashClient[]> = {
-  windows: [
-    { key: 'client_mclash_windows_url', name: 'Mclash', icon: '🚀', self: true },
-    { key: 'client_clash_windows_url', name: 'Clash for Windows', icon: '🔵', iconUrl: 'https://fastly.jsdelivr.net/gh/walkxcode/dashboard-icons@main/png/clash.png' },
-    { key: 'client_v2rayn_url', name: 'V2rayN', clientKey: 'v2rayN', icon: '🟢', iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/V2ray.png' },
-    { key: 'client_clashparty_windows_url', name: 'Clash Party', clientKey: 'clash-party', icon: '🟣', iconUrl: 'https://fastly.jsdelivr.net/gh/mihomo-party-org/clash-party@smart_core/images/icon-black.png' },
-    { key: 'client_clashverge_windows_url', name: 'Clash Verge', clientKey: 'clash-verge', icon: '🟣', iconUrl: 'https://fastly.jsdelivr.net/gh/mihomo-party-org/clash-party@smart_core/images/icon-black.png' },
-    { key: 'client_hiddify_windows_url', name: 'Hiddify', clientKey: 'hiddify-app', icon: '🟠', iconUrl: 'https://raw.githubusercontent.com/hiddify/hiddify-app/main/assets/images/logo.svg' },
-    { key: 'client_flclash_windows_url', name: 'FlClash', clientKey: 'FlClash', icon: '⚡', iconUrl: 'https://fastly.jsdelivr.net/gh/chen08209/FlClash@main/assets/images/icon.png' },
-  ],
-  android: [
-    { key: 'client_mclash_android_url', name: 'Mclash', icon: '🚀', self: true },
-    { key: 'client_clash_android_url', name: 'Clash Meta', clientKey: 'clash-meta', icon: '🔵', iconUrl: 'https://fastly.jsdelivr.net/gh/walkxcode/dashboard-icons@main/png/clash.png' },
-    { key: 'client_v2rayng_url', name: 'V2rayNG', clientKey: 'v2rayNG', icon: '🟢', iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/V2ray.png' },
-    { key: 'client_hiddify_android_url', name: 'Hiddify', clientKey: 'hiddify-app', icon: '🟠', iconUrl: 'https://raw.githubusercontent.com/hiddify/hiddify-app/main/assets/images/logo.svg' },
-    { key: 'client_flclash_android_url', name: 'FlClash', clientKey: 'FlClash', icon: '⚡', iconUrl: 'https://fastly.jsdelivr.net/gh/chen08209/FlClash@main/assets/images/icon.png' },
-  ],
-  macos: [
-    { key: 'client_mclash_macos_url', armKey: 'client_mclash_macos_arm_url', name: 'Mclash', icon: '🚀', self: true },
-    { key: 'client_flclash_macos_url', armKey: 'client_flclash_macos_arm_url', name: 'FlClash', clientKey: 'FlClash', icon: '⚡', iconUrl: 'https://fastly.jsdelivr.net/gh/chen08209/FlClash@main/assets/images/icon.png' },
-    { key: 'client_clashparty_macos_url', armKey: 'client_clashparty_macos_arm_url', name: 'Clash Party', clientKey: 'clash-party', icon: '🟣', iconUrl: 'https://fastly.jsdelivr.net/gh/mihomo-party-org/clash-party@smart_core/images/icon-black.png' },
-    { key: 'client_clashverge_macos_url', armKey: 'client_clashverge_macos_arm_url', name: 'Clash Verge', clientKey: 'clash-verge', icon: '🟣', iconUrl: 'https://fastly.jsdelivr.net/gh/mihomo-party-org/clash-party@smart_core/images/icon-black.png' },
-    { key: 'client_v2rayn_macos_url', armKey: 'client_v2rayn_macos_arm_url', name: 'V2rayN', clientKey: 'v2rayN', icon: '🟢', iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/V2ray.png' },
-    { key: 'client_hiddify_macos_url', armKey: 'client_hiddify_macos_arm_url', name: 'Hiddify', clientKey: 'hiddify-app', icon: '🟠', iconUrl: 'https://raw.githubusercontent.com/hiddify/hiddify-app/main/assets/images/logo.svg' },
-  ],
-  ios: [
-    { key: 'client_shadowrocket_url', name: 'Shadowrocket', icon: '🚀', iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/shadowrocket.png' },
-    { key: 'client_stash_url', name: 'Stash', icon: '🟡', iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/stash.png' },
-  ],
-}
-
-// 显示规则：配置了 URL 的客户端，或配置了 clientKey（GitHub 自动解析）的客户端都显示；
-// macOS 配置了 armKey 的拆分为 Intel / Apple 芯片两个下载选项。
-const filterClients = (list: typeof allClients.windows) => {
-  const out: any[] = []
-  list.forEach((raw: any) => {
-    const c = raw
-    const url = clientConfig.value[c.key] || ''
-    const armUrl = c.armKey ? (clientConfig.value[c.armKey] || '') : ''
-    const showIntel = url || c.clientKey
-    const showArm = c.armKey && (armUrl || c.clientKey)
-    if (showIntel) {
-      out.push({
-        ...c, url,
-        auto: !url || String(url).startsWith('pan://'),
-        chip: c.armKey ? 'Intel' : '',
-        forcedArch: c.armKey ? 'intel' : null,
-      })
-    }
-    if (showArm) {
-      out.push({
-        ...c, key: c.armKey, url: armUrl,
-        auto: !armUrl || String(armUrl).startsWith('pan://'),
-        chip: 'Apple 芯片',
-        forcedArch: 'apple',
-      })
-    }
-  })
-  return out
-}
-
-const windowsClients = computed(() => filterClients(allClients.windows))
-const androidClients = computed(() => filterClients(allClients.android))
-const macClients = computed(() => filterClients(allClients.macos))
-const iosClients = computed(() => filterClients(allClients.ios))
-const hasAnyClientUrl = computed(() =>
-  windowsClients.value.length || androidClients.value.length || macClients.value.length || iosClients.value.length
-)
-
-const detectedPlatform = computed(() => {
-  if (typeof navigator === 'undefined') return 'windows'
-  const ua = navigator.userAgent.toLowerCase()
-  const platform = navigator.platform?.toLowerCase() || ''
-  if (/iphone|ipad|ipod/.test(ua)) return 'ios'
-  if (/android/.test(ua)) return 'android'
-  if (platform.includes('mac')) return 'macos'
-  return 'windows'
-})
-
-const clientTabSource = computed(() => [
-  { name: 'windows', label: 'Windows', clients: windowsClients.value },
-  { name: 'android', label: 'Android', clients: androidClients.value },
-  { name: 'macos', label: 'macOS', clients: macClients.value },
-  { name: 'ios', label: 'iOS', clients: iosClients.value },
-].filter(t => t.clients.length))
-
-const preferredClientTab = computed(() => {
-  if (clientTabSource.value.some(t => t.name === detectedPlatform.value)) return detectedPlatform.value
-  return clientTabSource.value[0]?.name || 'windows'
-})
-
-const clientTabs = computed(() => {
-  const preferred = preferredClientTab.value
-  return [...clientTabSource.value].sort((a, b) => {
-    if (a.name === preferred) return -1
-    if (b.name === preferred) return 1
-    return 0
-  })
-})
-
-const currentClientTabLabel = computed(() => {
-  const tab = clientTabSource.value.find(t => t.name === activeClientTab.value)
-  return tab ? `当前系统：${tab.label}` : ''
-})
-
-watch(preferredClientTab, (tab) => {
-  activeClientTab.value = tab
-}, { immediate: true })
-
-function buildTypedSubscriptionUrl(base: string, type: string) {
-  if (!base || !type) return base || ''
-  if (['shadowrocket', 'v2ray', 'hiddify'].includes(type)) return base
-  try {
-    const url = new URL(base, window.location.origin)
-    url.searchParams.set('type', type)
-    return url.toString()
-  } catch {
-    const separator = base.includes('?') ? '&' : '?'
-    return `${base}${separator}type=${encodeURIComponent(type)}`
-  }
-}
-
-function withExcludedProtocols(rawUrl: string) {
-  if (!rawUrl) return ''
-  const exclude = excludedProtocols.value.join(',')
-  try {
-    const url = new URL(rawUrl, window.location.origin)
-    if (exclude) url.searchParams.set('exclude', exclude)
-    else url.searchParams.delete('exclude')
-    return url.toString()
-  } catch {
-    if (!exclude) return rawUrl
-    const separator = rawUrl.includes('?') ? '&' : '?'
-    return `${rawUrl}${separator}exclude=${encodeURIComponent(exclude)}`
-  }
-}
 
 function getSubscriptionUrl(key: string, type: string) {
-  const s = subscription.value || {}
-  const rawUrl = s[key] || buildTypedSubscriptionUrl(s.token_url || s.token_clash_url || '', type)
-  return withExcludedProtocols(rawUrl)
+  return buildSubscriptionUrl(subscription.value, key, type, excludedProtocols.value)
 }
 
 const universalSubscriptionUrl = computed(() => getSubscriptionUrl('token_url', ''))
@@ -537,42 +388,42 @@ const quickSubItems = computed(() => {
   return [
     {
       name: 'Clash / Meta', icon: '⚔️',
-      iconUrl: 'https://fastly.jsdelivr.net/gh/walkxcode/dashboard-icons@main/png/clash.png',
+      iconUrl: '/client-icons/clash.png',
       url: getSubscriptionUrl('token_clash_url', 'clash'), client: 'clash', importable: true,
     },
     {
       name: 'Stash', icon: '📦',
-      iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/stash.png',
+      iconUrl: '/client-icons/stash.png',
       url: getSubscriptionUrl('token_stash_url', 'stash'), client: 'stash', importable: true,
     },
     {
       name: 'Surge', icon: '🌊',
-      iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/surge.png',
+      iconUrl: '/client-icons/surge.png',
       url: getSubscriptionUrl('token_surge_url', 'surge'), client: 'surge', importable: true,
     },
     {
       name: 'Loon', icon: '🎈',
-      iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/loon.png',
+      iconUrl: '/client-icons/loon.png',
       url: getSubscriptionUrl('token_loon_url', 'loon'), client: 'loon', importable: true,
     },
     {
       name: 'QuantumultX', icon: '💠',
-      iconUrl: 'https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Quantumult_X.png',
+      iconUrl: '/client-icons/quantumultx.png',
       url: getSubscriptionUrl('token_quantumultx_url', 'quantumultx'), client: 'quantumultx', importable: true,
     },
     {
       name: 'Shadowrocket', icon: '🔴',
-      iconUrl: 'https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Rocket.png',
+      iconUrl: '/client-icons/rocket.png',
       url: getSubscriptionUrl('token_shadowrocket_url', 'shadowrocket'), client: 'shadowrocket', importable: true,
     },
     {
       name: 'SingBox', icon: '📱',
-      iconUrl: 'https://raw.githubusercontent.com/SagerNet/sing-box/testing/docs/assets/icon.svg',
+      iconUrl: '/client-icons/sing-box.svg',
       url: getSubscriptionUrl('token_singbox_url', 'singbox'), client: 'singbox', importable: false,
     },
     {
       name: 'V2Ray / Hiddify', icon: '🚀',
-      iconUrl: 'https://raw.githubusercontent.com/hiddify/hiddify-app/main/assets/images/logo.svg',
+      iconUrl: '/client-icons/hiddify.svg',
       url: getSubscriptionUrl('token_v2ray_url', 'v2ray'), client: 'v2ray', importable: false,
     },
   ].filter(i => i.url)
@@ -683,29 +534,6 @@ function oneClickImport(client: string) {
   message.info(`正在打开 ${client} 客户端...`)
 }
 
-function openUrl(url: string) { if (url) window.open(url, '_blank') }
-
-// 客户端点击：统一走后端解析（VPS 查 GitHub 最新版 + 国内加速镜像 302 直链）
-// - 配置值为 pan:// 或为空 → /download/gh?key=<配置键>（后端自动检测版本+匹配架构+加代理）
-// - 配置值为普通 URL → 直接用
-const downloadingKey = ref('')
-async function handleClientClick(c: any) {
-  if (downloadingKey.value) return
-  // 无配置或 pan:// 标记：交给后端 /download/gh 解析（key 即配置键）
-  const needAuto = !c.url || String(c.url).startsWith('pan://')
-  if (needAuto) {
-    downloadingKey.value = c.key
-    try {
-      // key 用配置键（arm 分支已是 *_macos_arm_url 等），后端按平台/架构匹配
-      window.open(`/api/v1/download/gh?key=${encodeURIComponent(c.key)}`, '_blank')
-    } finally {
-      downloadingKey.value = ''
-    }
-    return
-  }
-  // 普通 URL
-  openUrl(resolvePanDownloadUrl(c.url))
-}
 
 const loadDashboardData = async () => {
   const [dashRes, subRes, ordersRes, checkinRes] = await Promise.allSettled([
@@ -780,27 +608,6 @@ onUnmounted(() => {
 .dashboard { padding: 0; }
 
 /* 下拉刷新指示器（App 原生感） */
-.pull-indicator {
-  position: fixed;
-  top: 0;
-  left: 50%;
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 96px;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: var(--bg-color, #fff);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-  font-size: 12px;
-  color: var(--text-color-secondary, #666);
-  transition: transform 0.15s ease;
-}
-.fade-enter-active, .fade-leave-active { transition: opacity 0.2s; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
 
 /* Welcome Card */
 .welcome-card { background: var(--brand-gradient); border-radius: 12px; padding: 20px 24px; margin-bottom: 12px; color: #fff; }

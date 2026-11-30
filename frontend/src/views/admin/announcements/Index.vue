@@ -13,15 +13,7 @@
       </div>
 
       <!-- 全选 / 批量操作：公共组件（桌面在表格上方，手机固定在底部标签栏上方） -->
-      <BatchSelectBar
-        :total="selection.total.value"
-        :selected-count="selection.count.value"
-        :all-selected="selection.allSelected.value"
-        :indeterminate="selection.indeterminate.value"
-        label="条公告"
-        @toggle-all="selection.toggleAll"
-        @clear="selection.clear"
-      >
+      <BatchSelectBar :selection="selection" label="条公告">
         <n-button size="small" type="success" :disabled="!selection.count.value" @click="handleBatchEnable">批量启用</n-button>
         <n-button size="small" type="warning" :disabled="!selection.count.value" @click="handleBatchDisable">批量禁用</n-button>
         <n-button size="small" type="error" :disabled="!selection.count.value" @click="handleBatchDelete">批量删除</n-button>
@@ -85,13 +77,12 @@
             </div>
           </div>
         </n-spin>
-        <n-pagination
+        <list-pagination
           v-if="tableData.length > 0"
           v-model:page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :item-count="pagination.itemCount"
           :page-sizes="pagination.pageSizes || [10, 20, 50, 100]"
-          style="margin-top: 16px; justify-content: flex-end"
           @update:page="(p: number) => { pagination.page = p; loadData() }"
           @update:page-size="(ps: number) => { pagination.pageSize = ps; pagination.page = 1; loadData() }"
         />
@@ -146,7 +137,9 @@
 </template>
 
 <script setup lang="tsx">
-import { ref, computed, h, onActivated, onMounted } from 'vue'
+import { ref, computed, h } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import {
   NCard,
   NButton,
@@ -168,6 +161,7 @@ import { listAnnouncements, createAnnouncement, updateAnnouncement, deleteAnnoun
 import { useAppStore } from '@/stores/app'
 import { useTable } from '@/composables/useTable'
 import { useBatchSelection } from '@/composables/useBatchSelection'
+import { useBatchToggle } from '@/composables/useBatchToggle'
 import CommonDrawer from '@/components/CommonDrawer.vue'
 import BatchSelectBar from '@/components/BatchSelectBar.vue'
 
@@ -323,27 +317,12 @@ const handleDelete = async (id: number) => {
   }
 }
 
-const handleBatchEnable = async () => {
-  const rows = selection.selectedRows.value
-  if (!rows.length) return
-  try {
-    await Promise.all(rows.map(row => updateAnnouncement(row.id, { ...row, is_active: true })))
-    message.success('批量启用成功')
-    selection.clear()
-    loadData()
-  } catch { message.error('批量启用失败') }
-}
-
-const handleBatchDisable = async () => {
-  const rows = selection.selectedRows.value
-  if (!rows.length) return
-  try {
-    await Promise.all(rows.map(row => updateAnnouncement(row.id, { ...row, is_active: false })))
-    message.success('批量禁用成功')
-    selection.clear()
-    loadData()
-  } catch { message.error('批量禁用失败') }
-}
+// 批量启用/禁用：与优惠券、套餐共用 composables/useBatchToggle.ts（逐条 update + 提示 + 清空 + 重新加载）
+const { enable: handleBatchEnable, disable: handleBatchDisable } = useBatchToggle({
+  selection,
+  update: (row, active) => updateAnnouncement(row.id, { ...row, is_active: active }),
+  reload: loadData,
+})
 
 const handleBatchDelete = async () => {
   const rows = selection.selectedRows.value
@@ -364,14 +343,8 @@ const handleBatchDelete = async () => {
   })
 }
 
-onMounted(() => {
-  loadData()
-})
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  loadData()
-})
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(loadData)
 </script>
 
 <style scoped>

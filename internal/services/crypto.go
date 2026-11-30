@@ -37,12 +37,3 @@ func GetCryptoConfig() (*CryptoConfig, error) {
 		Currency:      currency,
 	}, nil
 }
-
-// IsCryptoConfigured checks if crypto wallet address is set
-func IsCryptoConfigured() bool {
-	cfg, err := GetCryptoConfig()
-	if err != nil {
-		return false
-	}
-	return cfg.WalletAddress != ""
-}

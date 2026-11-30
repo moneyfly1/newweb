@@ -72,23 +72,3 @@ func Sync(tx *gorm.DB, user *models.User) (*models.UserLevel, bool, error) {
 	}
 	return target, true, nil
 }
-
-// ForUser 取用户当前**生效**的等级：等级被删除或停用时返回 nil。
-// 折扣计算与前台展示都必须走这里，保证"停用即不生效"。
-func ForUser(db *gorm.DB, userID uint) (*models.UserLevel, error) {
-	var user models.User
-	if err := db.Select("id", "user_level_id").First(&user, userID).Error; err != nil {
-		return nil, err
-	}
-	if user.UserLevelID == nil {
-		return nil, nil
-	}
-	var level models.UserLevel
-	if err := db.Where("id = ? AND is_active = ?", *user.UserLevelID, true).First(&level).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &level, nil
-}

@@ -25,13 +25,13 @@ func TestParseSubscriptionContentSupportsClashYAML(t *testing.T) {
     ws-opts:
       path: /ws
       headers:
-        Host: 某站点
+        Host: node.example.com
   - name: 美国二区
     type: trojan
-    server: 某站点
+    server: node.example.com
     port: 443
     password: secret
-    sni: 某站点
+    sni: node.example.com
 `
 
 	nodes, err := ParseSubscriptionContent(content)
@@ -78,19 +78,19 @@ func TestExtractDomainPortFromNodeLink(t *testing.T) {
 		{
 			name:   "vmess json link",
 			link:   "vmess://eyJhZGQiOiJ2bWVzcy5leGFtcGxlLmNvbSIsInBvcnQiOiI4NDQzIiwicHMiOiJ0ZXN0IiwiaWQiOiIxMTExMTExMS0xMTExLTExMTEtMTExMS0xMTExMTExMTExMTEiLCJhaWQiOiIwIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiIiLCJwYXRoIjoiLyIsInRscyI6InRscyJ9",
-			domain: "某站点",
+			domain: "vmess.example.com",
 			port:   8443,
 		},
 		{
 			name:   "vless link",
-			link:   "vless://11111111-1111-1111-1111-111111111111@某站点:2096?security=tls#test",
-			domain: "某站点",
+			link:   "vless://11111111-1111-1111-1111-111111111111@node.example.com:2096?security=tls#test",
+			domain: "node.example.com",
 			port:   2096,
 		},
 		{
 			name:   "trojan link",
-			link:   "trojan://secret@某站点:443?sni=某站点#test",
-			domain: "某站点",
+			link:   "trojan://secret@node.example.com:443?sni=node.example.com#test",
+			domain: "node.example.com",
 			port:   443,
 		},
 		{

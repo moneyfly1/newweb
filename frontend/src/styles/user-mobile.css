@@ -1,5 +1,5 @@
 /* User-facing mobile layout and card normalization */
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   :root {
     /* 页面左右留白统一由 mobile-app-ui.css 给（10px），这里置 0 避免叠加 */
     --user-mobile-gutter: 0px;
@@ -57,7 +57,10 @@
     border-radius: var(--user-mobile-radius) !important;
   }
 
-  .user-mobile-content .n-card > .n-card__content {
+  /* 以下 7 组 mobile-card 规则 admin/user 两套页面完全一致（原先在
+     admin-mobile.css 各存一份，仅根类前缀不同），统一用 :is() 合并到这里；
+     特异度与原写法相同，`!important` 与声明均未改动。 */
+  :is(.user-mobile-content, .admin-page-shell) .n-card > .n-card__content {
     padding: 12px !important;
   }
 
@@ -85,7 +88,7 @@
     line-height: 1.5;
   }
 
-  .user-mobile-content .mobile-card-list {
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card-list {
     display: grid !important;
     gap: 10px !important;
     padding: 0 !important;
@@ -120,17 +123,17 @@
     font-size: 13px !important;
   }
 
-  .user-mobile-content .mobile-card .card-row::after {
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card .card-row::after {
     display: none !important;
   }
 
-  .user-mobile-content .mobile-card .card-row:last-child {
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card .card-row:last-child {
     border-bottom: 0 !important;
   }
 
-  .user-mobile-content .mobile-card .card-row .label,
-  .user-mobile-content .mobile-card .card-label,
-  .user-mobile-content .mobile-card .card-row > span:first-child {
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card .card-row .label,
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card .card-label,
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card .card-row > span:first-child {
     min-width: 0 !important;
     padding: 0 !important;
     border: 0 !important;
@@ -144,9 +147,9 @@
     line-height: 1.5;
   }
 
-  .user-mobile-content .mobile-card .card-row .value,
-  .user-mobile-content .mobile-card .card-value,
-  .user-mobile-content .mobile-card .card-row > span:last-child {
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card .card-row .value,
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card .card-value,
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card .card-row > span:last-child {
     min-width: 0 !important;
     max-width: none !important;
     padding: 0 !important;
@@ -162,7 +165,7 @@
     line-height: 1.5;
   }
 
-  .user-mobile-content .mobile-card .card-actions {
+  :is(.user-mobile-content, .admin-page-shell) .mobile-card .card-actions {
     display: grid !important;
     grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
     gap: 8px !important;

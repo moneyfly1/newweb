@@ -42,16 +42,7 @@
 
       <!-- 全选 / 批量操作：公共组件（桌面在表格上方，手机固定在底部标签栏上方）。
            手机端「有列表没全选」的问题由这一条栏统一解决。 -->
-      <BatchSelectBar
-        :total="selection.total.value"
-        :selected-count="selection.count.value"
-        :all-selected="selection.allSelected.value"
-        :indeterminate="selection.indeterminate.value"
-        :disabled="loading"
-        label="条订阅"
-        @toggle-all="selection.toggleAll"
-        @clear="selection.clear"
-      >
+      <BatchSelectBar :selection="selection" :disabled="loading" label="条订阅">
         <n-button size="small" :disabled="!selection.count.value" @click="handleBatchClearDevices">清理设备</n-button>
         <n-button size="small" type="warning" :disabled="!selection.count.value" @click="handleBatchDisable">批量禁用</n-button>
         <n-button size="small" type="success" :disabled="!selection.count.value" @click="handleBatchEnable">批量启用</n-button>
@@ -64,8 +55,6 @@
         <n-data-table remote class="unified-admin-table" :columns="columns" :data="tableData" :loading="loading" :pagination="pagination" :bordered="false" :single-line="false" :scroll-x="1730"
           :row-key="(row) => row.id"
           v-model:checked-row-keys="checkedRowKeys"
-          @update:page="(p) => { pagination.page = p; fetchData() }"
-          @update:page-size="(ps) => { pagination.pageSize = ps; pagination.page = 1; fetchData() }"
           @update:sorter="handleSorterChange" />
       </template>
 
@@ -202,7 +191,7 @@
             </div>
           </div>
           <div class="pagination-wrap">
-            <n-pagination v-model:page="pagination.page" :page-count="Math.ceil((pagination.itemCount||0)/(pagination.pageSize||10))" @update:page="(p) => { pagination.page = p; fetchData() }" />
+            <list-pagination v-model:page="pagination.page" :page-count="Math.ceil((pagination.itemCount||0)/(pagination.pageSize||10))" @update:page="(p) => { pagination.page = p; fetchData() }" />
           </div>
         </n-spin>
       </template>
@@ -219,8 +208,10 @@
   </div>
 </template>
 <script setup>
-import { ref, h, computed, onActivated, onMounted, nextTick, watch } from 'vue'
-import { usePageLoading } from '@/composables/usePageLoading'
+import { ref, h, computed, nextTick, watch } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { useTable } from '@/composables/useTable'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { NButton, NTag, NDatePicker, NInputNumber, NInput, NDropdown, useMessage, useDialog } from 'naive-ui'
 import { SearchOutline, RefreshOutline, PersonOutline, MailOutline, PowerOutline, TrashOutline, CopyOutline, QrCodeOutline } from '@vicons/ionicons5'
 import QRCode from 'qrcode'
@@ -228,6 +219,9 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
 import { useBatchSelection } from '@/composables/useBatchSelection'
+import { LINE_TYPE_OPTIONS as lineTypeOptions, getEffectiveLineType, getLineTypeTag } from '@/utils/userLineType'
+import { startImpersonationFromLoginAs } from '@/utils/impersonation'
+import { clearRequestSessionCache } from '@/utils/request'
 import BatchSelectBar from '@/components/BatchSelectBar.vue'
 import { copyToClipboard as clipboardCopy } from '@/utils/clipboard'
 import { formatDateTime } from '@/utils/date'
@@ -247,13 +241,31 @@ const route = useRoute()
 const appStore = useAppStore()
 const userStore = useUserStore()
 
-const { loading, beginLoad, endLoad } = usePageLoading()
 const searchQuery = ref(String(route.query.search || ''))
 const statusFilter = ref(null)
 const lineFilter = ref(null)
-const tableData = ref([])
-const sortState = ref({ sort: 'id', order: 'desc' })
-const pagination = ref({ page: 1, pageSize: 10, itemCount: 0, showSizePicker: true, pageSizes: [10, 20, 50, 100] })
+
+/**
+ * 列表「数据 + 分页 + 排序 + 筛选 + loading」统一走 useTable（与其它后台列表页一致）。
+ * - getParams：搜索/状态/线路筛选（空值不下发），请求仍带 page/page_size/sort/order；
+ * - afterLoad：行数据派生字段 _expireTs/_deviceLimitEdit 在这里补（行内编辑依赖它们）；
+ * - 业务动作（行内改期/设备、批量、重置、二维码/复制链接、login-as）全部不动。
+ */
+const { loading, tableData, pagination, sortState, loadData } = useTable(listAdminSubscriptions, {
+  defaultPageSize: 10,
+  pageSizes: [10, 20, 50, 100],
+  getParams: () => ({
+    search: searchQuery.value || undefined,
+    status: statusFilter.value || undefined,
+    line_type: lineFilter.value || undefined,
+  }),
+  afterLoad: (items) => {
+    items.forEach((r) => {
+      r._expireTs = r.expire_time ? new Date(r.expire_time).getTime() : null
+      r._deviceLimitEdit = r.device_limit ?? 0
+    })
+  },
+})
 const showSingleQRModal = ref(false)
 const singleQRUrl = ref('')
 const userDetailDrawerRef = ref(null)
@@ -276,11 +288,6 @@ const lineOptions = [
   { label: '专线+普通线路', value: 'mixed' },
   { label: '普通线路', value: 'normal' }
 ]
-const lineTypeOptions = [
-  { label: '普通线路', key: 'normal' },
-  { label: '仅专线', key: 'dedicated_only' },
-  { label: '专线+普通', key: 'mixed' }
-]
 const getStatusType = (s) => ({ active: 'success', expiring: 'warning', expired: 'error', disabled: 'default' }[s] || 'default')
 const getStatusText = (s) => ({ active: '活跃', expiring: '即将到期', expired: '已过期', disabled: '已禁用' }[s] || s || '-')
 const isExpired = (row) => row.expire_time && new Date(row.expire_time) < Date.now()
@@ -297,21 +304,6 @@ const getRemainingDaysColor = (t) => {
 const getShadowrocketUrl = (url) => 'sub://' + btoa(url)
 const getRowUniversalUrl = (row) => row?.universal_url || ''
 const getRowClashUrl = (row) => row?.clash_url || ''
-const getCustomNodeCount = (row) => Number(row?.custom_node_count || row?.custom_nodes_count || row?.dedicated_node_count || 0)
-const isDedicatedUser = (row) => Boolean(row?.has_custom_nodes) || getCustomNodeCount(row) > 0
-const getEffectiveLineType = (row) => {
-  if (['normal', 'dedicated_only', 'mixed'].includes(row?.line_type)) return row.line_type
-  if (['normal', 'dedicated_only', 'mixed'].includes(row?.special_node_subscription_type)) return row.special_node_subscription_type
-  if (row?.dedicated_only) return 'dedicated_only'
-  if (isDedicatedUser(row)) return 'mixed'
-  return 'normal'
-}
-const getLineTypeTag = (row) => {
-  const lineType = getEffectiveLineType(row)
-  if (lineType === 'dedicated_only') return { text: '仅专线', type: 'warning' }
-  if (lineType === 'mixed') return { text: '专线+普通', type: 'success' }
-  return { text: '普通线路', type: 'default' }
-}
 const copyText = async (text, label = '') => {
   const ok = await clipboardCopy(text)
   ok ? message.success(`${label || '内容'}已复制`) : message.error('复制失败')
@@ -450,30 +442,9 @@ const columns = [
 ]
 
 // Fetch data
-const fetchData = async () => {
-  beginLoad(tableData.value.length > 0)
-  try {
-    const params = {
-      page: pagination.value.page,
-      page_size: pagination.value.pageSize,
-      search: searchQuery.value || undefined,
-      status: statusFilter.value || undefined,
-      line_type: lineFilter.value || undefined,
-      sort: sortState.value.sort,
-      order: sortState.value.order
-    }
-    const res = await listAdminSubscriptions(params)
-    const items = res.data.items || []
-    items.forEach(r => {
-      r._expireTs = r.expire_time ? new Date(r.expire_time).getTime() : null
-      r._deviceLimitEdit = r.device_limit ?? 0
-    })
-    tableData.value = items
-    pagination.value.itemCount = res.data.total || 0
-  } catch { message.error('获取订阅列表失败') }
-  finally { endLoad() }
-}
-const handleSearch = () => { pagination.value.page = 1; fetchData() }
+/** 列表加载（保留原函数名：业务动作里的 fetchData() 调用点全部不用改） */
+const fetchData = () => loadData()
+const handleSearch = () => { pagination.page = 1; fetchData() }
 const handleRefresh = () => fetchData()
 const handleLineTypeChange = async (row, lineType) => {
   if (getEffectiveLineType(row) === lineType) return
@@ -493,6 +464,7 @@ const handleLineTypeChange = async (row, lineType) => {
   }
 }
 const handleSorterChange = (sorter) => {
+  // 保持原有「列 key → 接口排序字段」映射与默认重置（id desc）；分页回第 1 页后重查
   if (sorter && sorter.columnKey && sorter.order) {
     const keyMap = { id: 'id', expire_time: 'expire_time', device_limit: 'device_limit', status: 'status', sub_count: 'universal_count' }
     sortState.value.sort = keyMap[sorter.columnKey] || 'id'
@@ -501,7 +473,7 @@ const handleSorterChange = (sorter) => {
     sortState.value.sort = 'id'
     sortState.value.order = 'desc'
   }
-  pagination.value.page = 1
+  pagination.page = 1
   fetchData()
 }
 
@@ -590,23 +562,27 @@ const inlineSetDevice = async (row, v) => {
 const handleViewDetail = (row) => {
   userDetailDrawerRef.value?.open(row.user_id || row.id)
 }
+/**
+ * 「以用户身份查看」——与 admin/users 的 handleLoginAs 保持一致（per-tab 旁观会话）。
+ *
+ * 旁观会话只写本标签页 sessionStorage（{ token, refresh_token, user_info, admin_snapshot }），
+ * 不覆盖 localStorage 的用户 token；管理员快照取当前标签页真实管理员会话
+ * （旧版本 admin_session/admin_token 也兼容读取）。当前标签页跳 /，返回后台由 UserLayout 横幅处理。
+ */
 const handleLoginAs = async (row) => {
   try {
     const res = await loginAsUser(row.user_id || row.id)
-    const { access_token, user } = res.data
-    // 存储管理员 token 及过期时间（2小时自动清理）
-    const adminSession = {
-      token: localStorage.getItem('token') || '',
-      user: localStorage.getItem('user') || '',
-      expires: Date.now() + 2 * 60 * 60 * 1000 // 2小时过期
+    // 公共调用见 utils/impersonation.ts#startImpersonationFromLoginAs（与 admin/users 共用）
+    if (!startImpersonationFromLoginAs(res)) {
+      message.error('当前浏览器不支持标签页级会话（隐私模式可能禁用 sessionStorage）')
+      return
     }
-    localStorage.setItem('admin_session', JSON.stringify(adminSession))
-    localStorage.removeItem('admin_token')
-    localStorage.removeItem('admin_user')
-    localStorage.setItem('token', access_token)
-    localStorage.setItem('user', JSON.stringify(user))
-    window.open('/', '_blank')
-  } catch { message.error('登录失败') }
+    clearRequestSessionCache()
+    userStore.syncImpersonation()
+    router.push('/')
+  } catch {
+    message.error('登录失败')
+  }
 }
 const handleReset = (row) => {
   dialog.warning({ title: '确认重置', content: '重置将生成新的订阅链接，旧链接失效。确定？', positiveText: '确定', negativeText: '取消',
@@ -753,12 +729,9 @@ const handleBatchDelete = () => {
   })
 }
 
-onMounted(() => fetchData())
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  fetchData()
-})
+// 首屏加载 + KeepAlive 激活时静默刷新数据（不清 loading 遮罩、不重置分页）。
+// 统一走 usePageLoad：首次激活跳过，避免 onMounted+onActivated 双拉。
+usePageLoad(fetchData)
 
 // URL 带 search 参数时（如 Dashboard 跳转）自动应用搜索
 watch(() => route.query.search, (searchVal) => {

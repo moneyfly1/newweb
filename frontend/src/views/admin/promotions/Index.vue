@@ -1,16 +1,61 @@
 <template>
   <div class="promotions-container admin-page-shell">
-    <n-card :title="'促销活动管理'" :bordered="false">
-      <template #header-extra>
+    <!-- 手机端工具条：本页原来没有 isMobile 分支，手机上只能横向滚动桌面表 -->
+    <div v-if="appStore.isMobile" class="mobile-toolbar app-sticky-toolbar">
+      <div class="mobile-toolbar-title">促销活动管理</div>
+      <div class="mobile-toolbar-controls">
+        <n-button size="small" type="primary" @click="handleAdd">
+          <template #icon><n-icon><AddOutline /></n-icon></template>
+          创建活动
+        </n-button>
+      </div>
+    </div>
+
+    <n-card :title="appStore.isMobile ? undefined : '促销活动管理'" :bordered="false">
+      <template v-if="!appStore.isMobile" #header-extra>
         <n-button type="primary" @click="handleAdd">创建活动</n-button>
       </template>
       <n-data-table
+        v-if="!appStore.isMobile"
         :columns="columns"
         :data="list"
         :loading="loading"
         :pagination="{ pageSize: 20 }"
         size="small"
       />
+      <!-- 手机端：卡片列表 -->
+      <template v-else>
+        <n-spin :show="loading">
+          <div v-if="list.length === 0" class="mobile-empty">暂无促销活动</div>
+          <div v-else class="mobile-card-list">
+            <div v-for="p in pagedMobileList" :key="p.id" class="mobile-card">
+              <div class="card-header">
+                <div class="card-title">{{ p.name }}</div>
+                <n-tag :type="p.is_active ? 'success' : 'default'" size="small" :bordered="false">
+                  {{ p.is_active ? '启用' : '停用' }}
+                </n-tag>
+              </div>
+              <div class="card-body">
+                <div class="card-row"><span class="card-label">类型</span><span>{{ typeLabel(p.type) }}</span></div>
+                <div class="card-row"><span class="card-label">折扣</span><span>{{ discountText(p) }}</span></div>
+                <div class="card-row"><span class="card-label">开始</span><span>{{ formatDateTime(p.start_time) }}</span></div>
+                <div class="card-row"><span class="card-label">结束</span><span>{{ formatDateTime(p.end_time) }}</span></div>
+              </div>
+              <div class="card-actions">
+                <n-button size="small" type="primary" @click="handleEdit(p)">编辑</n-button>
+                <n-button size="small" type="error" @click="handleDelete(p)">删除</n-button>
+              </div>
+            </div>
+          </div>
+        </n-spin>
+        <list-pagination
+          v-if="list.length > mobilePageSize"
+          v-model:page="mobilePage"
+          :page-size="mobilePageSize"
+          :item-count="list.length"
+          style="margin-top: 12px; justify-content: center"
+        />
+      </template>
     </n-card>
 
     <n-modal v-model:show="showModal" preset="card" :title="editing ? '编辑活动' : '创建活动'" style="width: 560px">
@@ -56,12 +101,16 @@
 </template>
 
 <script setup lang="ts">
-import { h, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
 import { NButton, NSpace, NTag, useMessage } from 'naive-ui'
+import { AddOutline } from '@vicons/ionicons5'
+import { useAppStore } from '@/stores/app'
 import request from '@/utils/request'
 import { formatDateTime } from '@/utils/format'
 
 const message = useMessage()
+const appStore = useAppStore()
 const loading = ref(false)
 const saving = ref(false)
 const showModal = ref(false)
@@ -161,6 +210,17 @@ async function handleDelete(row: any) {
   }
 }
 
+// ===== 手机端卡片列表 =====
+const mobilePageSize = 20
+const mobilePage = ref(1)
+const pagedMobileList = computed(() => {
+  const start = (mobilePage.value - 1) * mobilePageSize
+  return list.value.slice(start, start + mobilePageSize)
+})
+const typeLabel = (v: string) => typeOptions.find(t => t.value === v)?.label || v || '-'
+const discountText = (row: any) =>
+  row.discount_type === 'percentage' ? `${row.discount_value}×` : `-¥${row.discount_value}`
+
 const columns = [
   { title: 'ID', key: 'id', width: 60 },
   { title: '名称', key: 'name', ellipsis: { tooltip: true } },
@@ -183,3 +243,12 @@ const columns = [
 
 onMounted(load)
 </script>
+
+<style scoped>
+/* 手机端卡片操作：本页恰 2 个按钮，覆盖全局默认 3 列 */
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+  .promotions-container :deep(.mobile-card .card-actions) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+</style>

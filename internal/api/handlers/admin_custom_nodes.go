@@ -92,8 +92,7 @@ func AdminCreateCustomNode(c *gin.Context) {
 		ExpireTime       *time.Time `json:"expire_time"`
 		FollowUserExpire bool       `json:"follow_user_expire"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 	// 与编辑保持同一套规则：下发以配置链接为准，域名/端口只是派生字段。
@@ -141,9 +140,8 @@ func AdminCreateCustomNode(c *gin.Context) {
 }
 
 func AdminUpdateCustomNode(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的专线节点ID")
+	id, ok := parseIDParamValue(c, "id", "无效的专线节点ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -153,25 +151,14 @@ func AdminUpdateCustomNode(c *gin.Context) {
 		return
 	}
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
-	allowed := map[string]bool{
+	updates := filterAllowedUpdates(req, map[string]bool{
 		"name": true, "display_name": true, "protocol": true, "domain": true, "port": true,
 		"config": true, "status": true, "is_active": true, "expire_time": true,
 		"follow_user_expire": true,
-	}
-	updates := make(map[string]interface{})
-	for k, v := range req {
-		if !allowed[k] {
-			continue
-		}
-		if v == nil {
-			continue // null 剔除，防 GORM Updates(map) 写 SQL NULL 清空字段
-		}
-		updates[k] = v
-	}
+	})
 	if len(updates) == 0 {
 		utils.BadRequest(c, "无有效更新字段")
 		return
@@ -233,9 +220,8 @@ func AdminUpdateCustomNode(c *gin.Context) {
 }
 
 func AdminDeleteCustomNode(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的专线节点ID")
+	id, ok := parseIDParamValue(c, "id", "无效的专线节点ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -254,9 +240,8 @@ func AdminDeleteCustomNode(c *gin.Context) {
 }
 
 func AdminAssignCustomNode(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的专线节点ID")
+	id, ok := parseIDParamValue(c, "id", "无效的专线节点ID")
+	if !ok {
 		return
 	}
 	var req struct {
@@ -265,8 +250,7 @@ func AdminAssignCustomNode(c *gin.Context) {
 		DedicatedOnly bool       `json:"dedicated_only"`
 		LimitDevices  bool       `json:"limit_devices"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 	if len(req.UserIDs) == 0 {
@@ -290,8 +274,7 @@ func AdminBatchAssignCustomNodes(c *gin.Context) {
 		DedicatedOnly bool       `json:"dedicated_only"`
 		LimitDevices  bool       `json:"limit_devices"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 	if len(req.IDs) == 0 {
@@ -373,8 +356,7 @@ func AdminImportCustomNodeLinks(c *gin.Context) {
 	var req struct {
 		Links string `json:"links" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 
@@ -413,8 +395,7 @@ func AdminImportCustomNodes(c *gin.Context) {
 		URL   string `json:"url"`
 		Links string `json:"links"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 
@@ -498,8 +479,7 @@ func AdminBatchDeleteCustomNodes(c *gin.Context) {
 	var req struct {
 		IDs []uint `json:"ids" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 	if len(req.IDs) == 0 {
@@ -522,9 +502,8 @@ func AdminBatchDeleteCustomNodes(c *gin.Context) {
 }
 
 func AdminGetCustomNodeLink(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的专线节点ID")
+	id, ok := parseIDParamValue(c, "id", "无效的专线节点ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -541,9 +520,8 @@ func AdminGetCustomNodeLink(c *gin.Context) {
 }
 
 func AdminGetCustomNodeUsers(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的专线节点ID")
+	id, ok := parseIDParamValue(c, "id", "无效的专线节点ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -607,8 +585,7 @@ func AdminCreateCustomNodeSource(c *gin.Context) {
 		IntervalHours *int   `json:"interval_hours"`
 		Enabled       *bool  `json:"enabled"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 	req.URL = strings.TrimSpace(req.URL)
@@ -675,9 +652,8 @@ func AdminCreateCustomNodeSource(c *gin.Context) {
 
 // AdminUpdateCustomNodeSource 修改订阅来源：换链接 / 改名称 / 开关自动同步 / 改间隔
 func AdminUpdateCustomNodeSource(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的ID")
+	id, ok := parseIDParamValue(c, "id", "无效的ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -693,8 +669,7 @@ func AdminUpdateCustomNodeSource(c *gin.Context) {
 		Enabled       *bool   `json:"enabled"`
 		IntervalHours *int    `json:"interval_hours"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 
@@ -751,9 +726,8 @@ func AdminUpdateCustomNodeSource(c *gin.Context) {
 
 // AdminSyncCustomNodeSource 立即更新一条来源
 func AdminSyncCustomNodeSource(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的ID")
+	id, ok := parseIDParamValue(c, "id", "无效的ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -815,9 +789,8 @@ func AdminSyncAllCustomNodeSources(c *gin.Context) {
 
 // AdminDeleteCustomNodeSource 删除订阅来源（默认连它导入的节点一起删）
 func AdminDeleteCustomNodeSource(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的ID")
+	id, ok := parseIDParamValue(c, "id", "无效的ID")
+	if !ok {
 		return
 	}
 	// delete_nodes=false 时只解除来源关系，把节点保留成手工节点

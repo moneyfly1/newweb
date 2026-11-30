@@ -238,35 +238,18 @@ func GetNode(c *gin.Context) {
 
 // TestNode performs a connectivity test on a single node.
 func TestNode(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的节点ID")
+	node, ok := loadNodeForConnectivityTest(c)
+	if !ok {
 		return
 	}
 	db := database.GetDB()
-	var node models.Node
-	if err := db.First(&node, id).Error; err != nil {
-		utils.NotFound(c, "节点不存在")
-		return
-	}
-	if node.Config == nil || *node.Config == "" {
-		utils.BadRequest(c, "节点无配置信息")
-		return
-	}
-
-	latency, reachable := services.TestNodeConnectivity(*node.Config)
+	latency, reachable, status := nodeConnectivityStatus(node)
 	now := time.Now()
-	status := models.NodeStatusOffline
-	if reachable {
-		status = models.NodeStatusOnline
-	}
 	// 仅管理员测试结果回写全局节点状态；普通用户测试只读不写库，
 	// 防止任意登录用户批量探测/篡改共享节点状态（越权写面）。
 	if user, exists := c.Get("user"); exists {
 		if u, ok := user.(*models.User); ok && u.IsAdmin {
-			if err := db.Model(&node).Updates(map[string]interface{}{
-				"status": status, "latency": latency, "last_test": &now,
-			}).Error; err != nil {
+			if err := saveNodeTestResult(db, node, latency, reachable, now); err != nil {
 				utils.InternalError(c, "更新节点测试结果失败")
 				return
 			}

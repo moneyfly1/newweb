@@ -114,11 +114,7 @@ func shouldClashDisableTFO(m map[string]interface{}) bool {
 	}
 }
 
-func writeYAMLInlineValue(sb *strings.Builder, val interface{}) {
-	writeYAMLInlineValueForKey(sb, "", val)
-}
-
-// writeYAMLInlineValueForKey 与 writeYAMLInlineValue 相同，但知道当前字段名，
+// writeYAMLInlineValueForKey 按字段名写出 YAML 标量，
 // 用于把 short-id / public-key / uuid / password 等字段强制按字符串输出。
 func writeYAMLInlineValueForKey(sb *strings.Builder, key string, val interface{}) {
 	switch v := val.(type) {

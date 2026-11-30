@@ -32,15 +32,7 @@
         </div>
 
         <!-- 全选 / 批量操作：公共组件（桌面在表格上方，手机固定在底部标签栏上方） -->
-        <BatchSelectBar
-          :total="selection.total.value"
-          :selected-count="selection.count.value"
-          :all-selected="selection.allSelected.value"
-          :indeterminate="selection.indeterminate.value"
-          label="个工单"
-          @toggle-all="selection.toggleAll"
-          @clear="selection.clear"
-        >
+        <BatchSelectBar :selection="selection" label="个工单">
           <n-button size="small" type="success" :disabled="!selection.count.value" @click="handleBatchClose">批量关闭</n-button>
         </BatchSelectBar>
         <template v-if="!appStore.isMobile">
@@ -53,8 +45,6 @@
             :bordered="false"
             :row-key="(row: any) => row.id"
             v-model:checked-row-keys="checkedRowKeys"
-            @update:page="(p: number) => { pagination.page = p; loadTickets() }"
-            @update:page-size="(ps: number) => { pagination.pageSize = ps; pagination.page = 1; loadTickets() }"
             @update:sorter="handleSorterChange"
           />
         </template>
@@ -103,6 +93,17 @@
               </div>
             </div>
           </n-spin>
+          <!-- 手机端补分页：原来手机端没有任何分页入口，只能看到第一页（服务端分页） -->
+          <list-pagination
+            v-if="tickets.length > 0"
+            :page="pagination.page"
+            :page-size="pagination.pageSize"
+            :item-count="pagination.itemCount"
+            :page-sizes="pagination.pageSizes"
+            :show-size-picker="true"
+            @update:page="handleTicketPageChange"
+            @update:page-size="handleTicketPageSizeChange"
+          />
         </template>
       </n-space>
     </n-card>
@@ -115,7 +116,8 @@
     >
       <n-spin :show="detailLoading">
         <div v-if="currentTicket" class="ticket-detail">
-          <n-descriptions :column="2" bordered>
+          <!-- 手机端单列：抽屉内容宽约 369px，两列每格不到 180px 会频繁折行 -->
+          <n-descriptions :column="appStore.isMobile ? 1 : 2" bordered>
             <n-descriptions-item label="工单编号">
               {{ currentTicket.ticket_no }}
             </n-descriptions-item>
@@ -219,8 +221,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, h, onActivated, onMounted } from 'vue'
-import { usePageLoading } from '@/composables/usePageLoading'
+import { ref, reactive, computed, h } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
+import { useTable } from '@/composables/useTable'
 import { NButton, NTag, NSpace, NSpin, NSelect, useMessage, useDialog } from 'naive-ui'
 import { listAdminTickets, getAdminTicket, updateTicket, replyAdminTicket } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
@@ -236,10 +240,33 @@ const appStore = useAppStore()
 const message = useMessage()
 const dialog = useDialog()
 
-const { loading, beginLoad, endLoad } = usePageLoading()
 const detailLoading = ref(false)
 const replyLoading = ref(false)
-const tickets = ref<any[]>([])
+
+/** 状态/优先级筛选（分页状态统一由 useTable 持有，不再和 filters.page/page_size 双份同步） */
+const filters = reactive({
+  status: null as string | null,
+  priority: null as string | null,
+})
+
+/**
+ * 列表分页/排序/筛选/加载态统一走 useTable（与后台其它列表页一致）：
+ * - 两套分页状态（filters.page/page_size 与 pagination）合并为一份，桌面 n-data-table
+ *   与手机 ListPagination 共用；
+ * - 请求序号守卫 + 翻页不闪烁（loading 只在首屏/切筛选时出现）；
+ * - sort/order 由 useTable 维护，模板 @update:sorter 直接接它。
+ */
+const { loading, tableData: tickets, pagination, loadData, reload, handleSorterChange } = useTable(listAdminTickets, {
+  defaultPageSize: 10,
+  pageSizes: [10, 20, 50],
+  getParams: () => {
+    const params: any = {}
+    if (filters.status) params.status = filters.status
+    if (filters.priority) params.priority = filters.priority
+    return params
+  },
+})
+
 // 全选 / 多选：全站统一实现（桌面表格与手机卡片共用同一份选择状态）
 const selection = useBatchSelection(() => tickets.value)
 // Naive 表格要的是数组，这里做一层桥接，保证两边状态一致
@@ -253,7 +280,6 @@ const replyContent = ref('')
 const replyAttachmentIds = ref<number[]>([])
 const replyUploaderRef = ref<InstanceType<typeof TicketAttachmentUploader> | null>(null)
 const updateStatus = ref('')
-const sortState = ref({ sort: 'id', order: 'desc' })
 
 // 工单主贴附件（reply_id 为空）与各回复附件
 const ticketAttachments = computed(() =>
@@ -268,30 +294,6 @@ const attachmentsByReply = computed(() => {
     }
   }
   return map
-})
-
-const filters = reactive({
-  status: null,
-  priority: null,
-  page: 1,
-  page_size: 10
-})
-
-const pagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50],
-  onChange: (page: number) => {
-    filters.page = page
-    loadTickets()
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    filters.page_size = pageSize
-    filters.page = 1
-    loadTickets()
-  }
 })
 
 const statusOptions = [
@@ -424,39 +426,23 @@ const getPriorityTagType = (priority: string) => {
   return map[priority] || 'default'
 }
 
-const loadTickets = async () => {
-  beginLoad(tickets.value.length > 0)
-  try {
-    const params: any = { ...filters, sort: sortState.value.sort, order: sortState.value.order }
-    if (!params.status) delete params.status
-    if (!params.priority) delete params.priority
-    
-    const res = await listAdminTickets(params)
-    tickets.value = res.data.items || []
-    pagination.itemCount = res.data.total || 0
-  } catch (error: any) {
-    message.error(error.message || '加载工单列表失败')
-  } finally {
-    endLoad()
-  }
-}
-
-const handleSorterChange = (sorter: any) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    sortState.value.sort = sorter.columnKey
-    sortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    sortState.value.sort = 'id'
-    sortState.value.order = 'desc'
-  }
-  pagination.page = 1
-  filters.page = 1
+// 手机端 ListPagination 与桌面表格共用同一份 pagination 状态
+const handleTicketPageChange = (page: number) => {
+  pagination.page = page
   loadTickets()
 }
+const handleTicketPageSizeChange = (pageSize: number) => {
+  pagination.pageSize = pageSize
+  pagination.page = 1
+  loadTickets()
+}
+
+/** 兼容原有调用点：loadTickets 即 useTable 的 loadData（保持当前页刷新） */
+const loadTickets = loadData
 
 const handleSearch = () => {
-  filters.page = 1
-  loadTickets()
+  // 回到第 1 页并按当前筛选/排序重新加载（与旧 loadTickets({page:1}) 行为一致）
+  reload()
 }
 
 const handleViewDetail = async (id: number) => {
@@ -548,14 +534,8 @@ const handleBatchClose = async () => {
   } catch { message.error('批量关闭失败') }
 }
 
-onMounted(() => {
-  loadTickets()
-})
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  loadTickets()
-})
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(loadTickets)
 </script>
 
 <style scoped>

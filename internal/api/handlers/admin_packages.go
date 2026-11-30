@@ -6,7 +6,6 @@ import (
 	"cboard/v2/internal/utils"
 	"fmt"
 	"github.com/gin-gonic/gin"
-	"strconv"
 )
 
 func AdminListPackages(c *gin.Context) {
@@ -29,9 +28,8 @@ func AdminListPackages(c *gin.Context) {
 }
 
 func AdminGetPackage(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的套餐ID")
+	id, ok := parseIDParamValue(c, "id", "无效的套餐ID")
+	if !ok {
 		return
 	}
 	var pkg models.Package
@@ -44,8 +42,7 @@ func AdminGetPackage(c *gin.Context) {
 
 func AdminCreatePackage(c *gin.Context) {
 	var pkg models.Package
-	if err := c.ShouldBindJSON(&pkg); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &pkg, true) {
 		return
 	}
 	if err := database.GetDB().Create(&pkg).Error; err != nil {
@@ -57,9 +54,8 @@ func AdminCreatePackage(c *gin.Context) {
 }
 
 func AdminUpdatePackage(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的套餐ID")
+	id, ok := parseIDParamValue(c, "id", "无效的套餐ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -69,25 +65,14 @@ func AdminUpdatePackage(c *gin.Context) {
 		return
 	}
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
-	allowed := map[string]bool{
+	updates := filterAllowedUpdates(req, map[string]bool{
 		"name": true, "description": true, "price": true, "duration_days": true,
 		"device_limit": true, "is_active": true, "sort_order": true, "features": true,
 		"original_price": true, "discount_text": true, "badge": true,
-	}
-	updates := make(map[string]interface{})
-	for k, v := range req {
-		if !allowed[k] {
-			continue
-		}
-		if v == nil {
-			continue // null 剔除，防 GORM Updates(map) 写 SQL NULL 清空字段
-		}
-		updates[k] = v
-	}
+	})
 	if len(updates) == 0 {
 		utils.BadRequest(c, "无有效更新字段")
 		return
@@ -101,9 +86,8 @@ func AdminUpdatePackage(c *gin.Context) {
 }
 
 func AdminDeletePackage(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的套餐ID")
+	id, ok := parseIDParamValue(c, "id", "无效的套餐ID")
+	if !ok {
 		return
 	}
 	if err := database.GetDB().Delete(&models.Package{}, id).Error; err != nil {

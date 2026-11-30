@@ -10,26 +10,9 @@ import (
 )
 
 func ParseVmessLink(link string) (*models.Node, error) {
-	encoded := strings.TrimPrefix(link, "vmess://")
-
-	// Split off query string before base64 decode
-	encodedBase64 := encoded
-	if idx := strings.Index(encodedBase64, "?"); idx != -1 {
-		encodedBase64 = encodedBase64[:idx]
-	}
-	if idx := strings.Index(encodedBase64, "#"); idx != -1 {
-		encodedBase64 = encodedBase64[:idx]
-	}
-
-	decoded, err := base64.StdEncoding.DecodeString(encodedBase64)
+	decoded, err := decodeVmessBase64Payload(link)
 	if err != nil {
-		decoded, err = base64.RawStdEncoding.DecodeString(encodedBase64)
-		if err != nil {
-			decoded, err = base64.RawURLEncoding.DecodeString(encodedBase64)
-			if err != nil {
-				return nil, err
-			}
-		}
+		return nil, err
 	}
 
 	// Try standard JSON vmess format first
@@ -47,6 +30,7 @@ func ParseVmessLink(link string) (*models.Node, error) {
 	if strings.Contains(decodedStr, "@") {
 		// Extract name from query remarks or fragment
 		name := "VMess Node"
+		encoded := strings.TrimPrefix(link, "vmess://")
 		if idx := strings.Index(encoded, "?"); idx != -1 {
 			queryStr := encoded[idx+1:]
 			if fidx := strings.Index(queryStr, "#"); fidx != -1 {
@@ -118,14 +102,9 @@ func ParseShadowsocksLink(link string) (*models.Node, error) {
 // ParseSSRLink parses an ssr:// link into a Node model.
 
 func ParseSSRLink(link string) (*models.Node, error) {
-	encoded := strings.TrimPrefix(link, "ssr://")
-	// SSR links are base64 encoded
-	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	decoded, err := decodeSSRBase64Payload(link)
 	if err != nil {
-		decoded, err = base64.RawURLEncoding.DecodeString(encoded)
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	// Format: host:port:protocol:method:obfs:base64(password)/?params
@@ -236,16 +215,7 @@ func ParseSOCKSLink(link string) (*models.Node, error) {
 	// Handle Base64 encoded socks links: socks://Base64(user:pass@host:port)?params
 	// or socks://Base64(host:port)?params
 	if u.Hostname() == "" || (u.User == nil && name != "") {
-		encoded := strings.TrimPrefix(link, "socks://")
-		encoded = strings.TrimPrefix(encoded, "socks5://")
-		base64Part := encoded
-		if idx := strings.Index(base64Part, "?"); idx != -1 {
-			base64Part = base64Part[:idx]
-		}
-		if idx := strings.Index(base64Part, "#"); idx != -1 {
-			base64Part = base64Part[:idx]
-		}
-		if decoded, err := decodeBase64Flexible(base64Part); err == nil {
+		if decoded, ok := decodeNonStandardBase64Link(link, "socks://", "socks5://"); ok {
 			if unescaped, e := url.QueryUnescape(decoded); e == nil {
 				decoded = unescaped
 			}

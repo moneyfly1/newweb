@@ -98,15 +98,7 @@
     <n-card :bordered="false" class="main-card">
       <n-space vertical :size="16">
         <!-- 全选 / 批量操作：公共组件（桌面在表格上方，手机固定在底部标签栏上方） -->
-        <BatchSelectBar
-          :total="selection.total.value"
-          :selected-count="selection.count.value"
-          :all-selected="selection.allSelected.value"
-          :indeterminate="selection.indeterminate.value"
-          label="条订单"
-          @toggle-all="selection.toggleAll"
-          @clear="selection.clear"
-        >
+        <BatchSelectBar :selection="selection" label="条订单">
           <n-button size="small" type="success" :disabled="!selection.count.value" @click="handleBatchMarkPaid">批量标记付款并开通</n-button>
           <n-button size="small" type="warning" :disabled="!selection.count.value" @click="handleBatchCancel">批量取消</n-button>
           <n-button size="small" type="info" :disabled="!selection.count.value" @click="handleBatchComplete">批量完成</n-button>
@@ -127,8 +119,6 @@
           v-model:checked-row-keys="checkedRowKeys"
           :scroll-x="1450"
           class="unified-admin-table"
-          @update:page="(p: number) => { pagination.page = p; fetchOrders() }"
-          @update:page-size="(ps: number) => { pagination.pageSize = ps; pagination.page = 1; fetchOrders() }"
         />
 
         <template v-else>
@@ -184,14 +174,13 @@
               </div>
             </div>
           </n-spin>
-          <n-pagination
+          <list-pagination
             v-if="orders.length > 0"
             v-model:page="pagination.page"
             v-model:page-size="pagination.pageSize"
             :item-count="pagination.itemCount"
             :page-sizes="pagination.pageSizes"
             :show-size-picker="pagination.showSizePicker"
-            style="margin-top: 16px; justify-content: flex-end"
             @update:page="() => fetchOrders()"
             @update:page-size="() => { pagination.page = 1; fetchOrders() }"
           />
@@ -273,8 +262,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, h, onActivated, onMounted, watch, computed } from 'vue'
-import { usePageLoading } from '@/composables/usePageLoading'
+import { ref, reactive, h, watch, computed } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
+import { useTable } from '@/composables/useTable'
 import { NButton, NTag, NSpace, NIcon, useMessage, useDialog, type DataTableColumns, type TagProps } from 'naive-ui'
 import { RefreshOutline, TimeOutline, MailOutline, LayersOutline } from '@vicons/ionicons5'
 import { listAdminOrders, refundOrder, cancelOrder, completeOrder, deleteOrder, markOrderPaid, batchOrderAction, getAdminDashboard } from '@/api/admin'
@@ -294,12 +285,24 @@ const dialog = useDialog()
 const appStore = useAppStore()
 const route = useRoute()
 
-const { loading, beginLoad, endLoad } = usePageLoading()
-const orders = ref<any[]>([])
 const orderStats = ref<any>({})
 const searchQuery = ref((route.query.search as string) || '')
-const statusFilter = ref(null)
-const pagination = reactive({ page: 1, pageSize: 10, itemCount: 0, showSizePicker: true, pageSizes: [10, 20, 50, 100] })
+const statusFilter = ref<string | null>(null)
+
+/**
+ * 列表分页/排序/筛选/加载态统一走 useTable（与后台其它列表页一致）：
+ * - 请求序号守卫（快速切筛选/分页时丢弃过期响应）；
+ * - loading 只在首屏/切筛选时出现，翻页保留旧数据不闪烁；
+ * - 分页/页大小状态只有一份（桌面 n-data-table 与手机 ListPagination 共用）。
+ */
+const { loading, tableData: orders, pagination, loadData } = useTable(listAdminOrders, {
+  defaultPageSize: 10,
+  pageSizes: [10, 20, 50, 100],
+  getParams: () => ({
+    search: searchQuery.value || undefined,
+    status: statusFilter.value || undefined,
+  }),
+})
 
 const showDetailDrawer = ref(false)
 const currentOrder = ref<any>(null)
@@ -436,18 +439,27 @@ const columns: DataTableColumns<any> = [
 ]
 
 const fetchOrders = async () => {
-  beginLoad(orders.value.length > 0)
-  try {
-    const res = await listAdminOrders({ page: pagination.page, page_size: pagination.pageSize, search: searchQuery.value || undefined, status: statusFilter.value })
-    orders.value = res.data.items || []
-    pagination.itemCount = res.data.total || 0
-    if (pagination.page === 1) {
+  await loadData()
+  // 保持原行为：只在第 1 页刷新顶部统计卡（翻页/搜索到第 1 页也会刷新）
+  if (pagination.page === 1) {
+    try {
       const dashRes = await getAdminDashboard()
       orderStats.value = dashRes.data
+    } catch {
+      /* 统计失败不阻塞列表 */
     }
-  } finally {
-    endLoad()
   }
+}
+
+// 桌面表格的分页回调由 useTable 的 pagination 对象触发；这里改成走 fetchOrders 以保留统计刷新
+pagination.onChange = (page: number) => {
+  pagination.page = page
+  void fetchOrders()
+}
+pagination.onUpdatePageSize = (pageSize: number) => {
+  pagination.pageSize = pageSize
+  pagination.page = 1
+  void fetchOrders()
 }
 
 const handleSearch = () => {
@@ -654,12 +666,8 @@ watch(() => route.query.search, (searchVal) => {
   }
 })
 
-onMounted(() => fetchOrders())
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  fetchOrders()
-})
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(fetchOrders)
 </script>
 
 <style scoped>

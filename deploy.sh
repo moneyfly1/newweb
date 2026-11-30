@@ -1,82 +1,67 @@
 #!/bin/bash
+# ============================================================
+# new.moneyfly.top 生产部署脚本（宝塔 + systemd）
+#
+# 修复了旧脚本的问题：
+#   · 构建命令错误（旧版 `go build -o cboard-server cmd/server/main.go` 会报 undefined: runSetDomain）
+#   · 健康检查端口错误（旧版写 8000，实际后端是 127.0.0.1:9000）
+#   · 二进制名错误（旧版 cboard-server，systemd 实际执行 ./cboard）
+#
+# 用法：在服务器上执行  bash deploy.sh
+#      只更新前端：      bash deploy.sh frontend
+#      只更新后端：      bash deploy.sh backend
+# ============================================================
+set -euo pipefail
 
-# 生产环境快速部署脚本
+APP_DIR="/www/wwwroot/new.moneyfly.top"
+SERVICE="cboard-v2"
+GO_BIN="/usr/local/btgojdk/go1.25.0/bin/go"
+TARGET="${1:-all}"
 
-echo "=========================================="
-echo "CBoard 生产环境部署"
-echo "=========================================="
-echo ""
+cd "$APP_DIR"
+echo "==> 部署目录: $APP_DIR  (目标: $TARGET)"
 
-# 1. 拉取最新代码
-echo "步骤 1/5: 拉取最新代码..."
-git pull origin main
-if [ $? -ne 0 ]; then
-    echo "❌ 拉取代码失败"
-    exit 1
-fi
-echo "✅ 代码已更新"
-echo ""
+build_backend() {
+  echo "==> [后端] 编译"
+  export PATH="$(dirname "$GO_BIN"):$PATH"
+  export GOFLAGS=-mod=readonly
+  export GOCACHE="${GOCACHE:-/tmp/gocache}"
+  "$GO_BIN" build -o cboard.new ./cmd/server
+  echo "==> [后端] 重启 $SERVICE"
+  systemctl stop "$SERVICE"
+  if [ -f cboard ]; then cp -a cboard "cboard.bak-$(date +%Y%m%d-%H%M%S)"; fi
+  mv cboard.new cboard
+  chown www:www cboard
+  chmod 755 cboard
+  systemctl start "$SERVICE"
+  sleep 2
+  systemctl is-active --quiet "$SERVICE" || { echo "!! 服务启动失败，请检查 journalctl -u $SERVICE"; exit 1; }
+  curl -sf -m 5 -o /dev/null "http://127.0.0.1:9000/api/v1/payment/methods" \
+    && echo "==> [后端] 健康检查通过" || { echo "!! 健康检查失败"; exit 1; }
+}
 
-# 2. 编译
-echo "步骤 2/5: 编译项目..."
-go build -o cboard-server cmd/server/main.go
-if [ $? -ne 0 ]; then
-    echo "❌ 编译失败"
-    exit 1
-fi
-echo "✅ 编译成功"
-echo ""
+build_frontend() {
+  echo "==> [前端] 需要先在本地构建并把 dist 同步到 $APP_DIR/frontend/dist"
+  if [ -d frontend/dist/assets ]; then
+    chown -R www:www frontend/dist
+    find frontend/dist -type d -exec chmod 755 {} \;
+    find frontend/dist -type f -exec chmod 644 {} \;
+    echo "==> [前端] dist 权限已修正"
+  else
+    echo "!! 未找到 frontend/dist，跳过"
+  fi
+  # HTML 外壳与公共 API 在 Cloudflare 边缘有 60s 缓存，发版后必须 purge，
+  # 否则最长 60s 内用户可能拿到旧 index.html（旧 chunk 仍存在，不会白屏）。
+  if command -v python3 >/dev/null 2>&1 && [ -f scripts/cf_purge.py ]; then
+    python3 scripts/cf_purge.py || echo "!! Cloudflare purge 失败（不影响本次部署）"
+  fi
+}
 
-# 3. 停止旧服务
-echo "步骤 3/5: 停止旧服务..."
-OLD_PID=$(ps aux | grep cboard-server | grep -v grep | awk '{print $2}')
-if [ -n "$OLD_PID" ]; then
-    kill $OLD_PID
-    sleep 2
-    echo "✅ 旧服务已停止 (PID: $OLD_PID)"
-else
-    echo "ℹ️  没有运行中的服务"
-fi
-echo ""
+case "$TARGET" in
+  backend)  build_backend ;;
+  frontend) build_frontend ;;
+  all)      build_backend; build_frontend ;;
+  *) echo "未知目标: $TARGET（可用: all|backend|frontend）"; exit 1 ;;
+esac
 
-# 4. 启动新服务
-echo "步骤 4/5: 启动新服务..."
-nohup ./cboard-server > /dev/null 2>&1 &
-NEW_PID=$!
-sleep 2
-
-# 检查服务是否启动成功
-if ps -p $NEW_PID > /dev/null; then
-    echo "✅ 新服务已启动 (PID: $NEW_PID)"
-else
-    echo "❌ 服务启动失败"
-    exit 1
-fi
-echo ""
-
-# 5. 验证服务
-echo "步骤 5/5: 验证服务..."
-sleep 3
-if curl -s http://localhost:8000/api/v1/health > /dev/null 2>&1; then
-    echo "✅ 服务运行正常"
-else
-    echo "⚠️  健康检查失败，但服务可能仍在启动中"
-fi
-echo ""
-
-echo "=========================================="
-echo "部署完成！"
-echo "=========================================="
-echo ""
-echo "查看日志:"
-echo "  tail -f logs/app-\$(date +%Y-%m-%d).log"
-echo ""
-echo "查看支付日志:"
-echo "  tail -f logs/app-\$(date +%Y-%m-%d).log | grep PAYMENT"
-echo ""
-echo "查看回调日志:"
-echo "  tail -f logs/app-\$(date +%Y-%m-%d).log | grep CALLBACK"
-echo ""
-echo "停止服务:"
-echo "  kill $NEW_PID"
-echo ""
+echo "==> 完成。日志: tail -f $APP_DIR/logs/app-\$(date +%F).log"

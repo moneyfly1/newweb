@@ -10,7 +10,7 @@ func TestParseMirrorDomains(t *testing.T) {
 		raw  string
 		want []string
 	}{
-		{"逗号分隔", "某站点, 某站点", []string{"https://某站点", "https://某站点"}},
+		{"逗号分隔与去重", "a.com, a.com, b.com", []string{"https://a.com", "https://b.com"}},
 		{"换行与重复", "https://a.com\nhttps://a.com\nb.com", []string{"https://a.com", "https://b.com"}},
 		{"JSON 数组", `["a.com","https://b.com/"]`, []string{"https://a.com", "https://b.com"}},
 		{"空值", "   ", nil},
@@ -33,8 +33,8 @@ func TestParseMirrorDomains(t *testing.T) {
 // 订阅地址拼接：域名可以只填域名，也可以带 http(s):// 与尾斜杠，结果必须一致。
 func TestSubscriptionEndpointURL(t *testing.T) {
 	const token = "abc123"
-	want := "https://某站点/api/v1/client/subscribe?token=abc123&type=clash"
-	for _, base := range []string{"某站点", "https://某站点", "https://某站点/", "  某站点/  "} {
+	want := "https://example.com/api/v1/client/subscribe?token=abc123&type=clash"
+	for _, base := range []string{"example.com", "https://example.com", "https://example.com/", "  example.com/  "} {
 		if got := SubscriptionEndpointURL(base, token, "clash"); got != want {
 			t.Errorf("base=%q got %q want %q", base, got, want)
 		}
@@ -42,7 +42,7 @@ func TestSubscriptionEndpointURL(t *testing.T) {
 	if got := SubscriptionEndpointURL("", token, "clash"); got != "" {
 		t.Errorf("空域名应返回空串，实际 %q", got)
 	}
-	if got := SubscriptionEndpointURL("某站点", "", "clash"); got != "" {
+	if got := SubscriptionEndpointURL("example.com", "", "clash"); got != "" {
 		t.Errorf("空 token 应返回空串，实际 %q", got)
 	}
 }

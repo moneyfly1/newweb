@@ -25,6 +25,9 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 
 	r := gin.New()
 	r.Use(gin.Recovery())
+	// 请求体上限：仅限制 JSON / form-urlencoded（8 MiB），multipart 上传不经过此限制；
+	// 必须在 RequestLogger 之前，避免回调日志读取超大 body 造成内存放大。
+	r.Use(middleware.JSONBodyLimit(middleware.DefaultJSONBodyLimit))
 	r.Use(middleware.SecurityHeaders())
 	r.Use(middleware.RequestLogger())
 	r.Use(gzip.Gzip(
@@ -165,7 +168,6 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			subs.GET("/user-subscription", handlers.GetUserSubscription)
 			subs.GET("/devices", handlers.GetSubscriptionDevices)
 			subs.POST("/reset-subscription", middleware.RateLimit(3, 30*time.Minute), handlers.ResetSubscription)
-			subs.POST("/convert-to-balance", handlers.ConvertToBalance)
 			subs.POST("/send-subscription-email", handlers.SendSubscriptionEmail)
 			subs.DELETE("/devices/:id", handlers.DeleteSubscriptionDevice)
 			subs.PUT("/devices/:id/remark", handlers.UpdateDeviceRemark)

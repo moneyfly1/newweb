@@ -15,16 +15,16 @@
 
       <!-- 查询客户：客服通常只拿到一个邮箱（或一个 IP），先查清状态再解封 -->
       <n-divider style="margin: 0 0 12px">查询客户（按邮箱 / 用户名 / IP）</n-divider>
-      <n-space align="center" style="margin-bottom: 12px">
+      <!-- 输入框自适应宽度：原来写死 340px，手机端抽屉内容宽约 340px，按钮会被挤出屏幕 -->
+      <div class="unlock-query-row">
         <n-input
           v-model:value="queryText"
           placeholder="客户邮箱 / 用户名，或 IP（如 user@example.com / 1.2.3.4）"
-          style="width: 340px"
           clearable
           @keyup.enter="handleLookup"
         />
-        <n-button type="primary" :loading="looking" @click="handleLookup">查询</n-button>
-      </n-space>
+        <n-button type="primary" :loading="looking" class="unlock-query-btn" @click="handleLookup">查询</n-button>
+      </div>
 
       <n-card v-if="lookup" size="small" :bordered="true" class="lookup-card">
         <div class="lookup-line">
@@ -80,18 +80,18 @@
         </n-space>
       </n-card>
 
-      <n-divider style="margin: 18px 0 12px">
-        被锁定的账号（同一账号 + 同一 IP 失败次数超限）
-        <n-input
-          v-model:value="lockFilter"
-          size="tiny"
-          placeholder="按邮箱/IP 过滤"
-          style="width: 180px; margin-left: 8px"
-          clearable
-        />
-      </n-divider>
+      <n-divider style="margin: 18px 0 12px">被锁定的账号（同一账号 + 同一 IP 失败次数超限）</n-divider>
+      <n-input
+        v-model:value="lockFilter"
+        size="small"
+        placeholder="按邮箱/IP 过滤"
+        class="lock-filter"
+        clearable
+      />
+      <!-- 手机端：5 列语义表没有横向滚动能力，包 .table-scroll（全局样式） -->
       <n-empty v-if="!filteredLocks.length" description="当前没有被锁定的账号" size="small" />
-      <n-table v-else :bordered="false" size="small" class="unlock-table">
+      <div v-else class="table-scroll">
+      <n-table :bordered="false" size="small" class="unlock-table">
         <thead>
           <tr>
             <th>账号</th>
@@ -115,10 +115,12 @@
           </tr>
         </tbody>
       </n-table>
+      </div>
 
       <n-divider style="margin: 18px 0 12px">被限流的 IP（某 IP 对某接口请求超上限）</n-divider>
       <n-empty v-if="!status?.rate_limited?.length" description="当前没有被限流的 IP" size="small" />
-      <n-table v-else :bordered="false" size="small" class="unlock-table">
+      <div v-else class="table-scroll">
+      <n-table :bordered="false" size="small" class="unlock-table">
         <thead>
           <tr>
             <th>IP</th>
@@ -143,6 +145,7 @@
           </tr>
         </tbody>
       </n-table>
+      </div>
 
       <n-divider style="margin: 18px 0 12px">
         近 24 小时登录失败（客户说「登不上」时先看这里）
@@ -151,7 +154,8 @@
         </n-button>
       </n-divider>
       <n-empty v-if="!status?.recent_failures?.length" description="近 24 小时没有登录失败记录" size="small" />
-      <n-table v-else :bordered="false" size="small" class="unlock-table">
+      <div v-else class="table-scroll">
+      <n-table :bordered="false" size="small" class="unlock-table">
         <thead>
           <tr>
             <th>账号</th>
@@ -175,6 +179,7 @@
           </tr>
         </tbody>
       </n-table>
+      </div>
     </div>
 
     <template #footer>
@@ -312,6 +317,30 @@ watch(() => props.show, (v) => { if (v) load() })
 <style scoped>
 .unlock-panel {
   padding-bottom: 8px;
+}
+/* 查询行：输入框占满剩余宽度，按钮不收缩（手机端抽屉 100vw-24px 也不会溢出） */
+.unlock-query-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.unlock-query-row .n-input {
+  flex: 1;
+  min-width: 0;
+}
+.unlock-query-row .unlock-query-btn {
+  flex: 0 0 auto;
+}
+/* 锁定账号过滤框：桌面固定宽，手机端整行 */
+.lock-filter {
+  width: 220px;
+  margin-bottom: 8px;
+}
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+  .lock-filter {
+    width: 100%;
+  }
 }
 .unlock-table {
   font-size: 13px;

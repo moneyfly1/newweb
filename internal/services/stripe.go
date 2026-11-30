@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -76,7 +75,10 @@ func StripeCreateCheckoutSession(cfg *StripeConfig, txID, orderName string, amou
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, readErr := readPaymentResponseLimited(resp, DefaultPaymentResponseLimit)
+	if readErr != nil {
+		return "", "", fmt.Errorf("读取 Stripe 响应失败: %w", readErr)
+	}
 	if resp.StatusCode != 200 {
 		return "", "", fmt.Errorf("Stripe API 返回错误 (%d): %s", resp.StatusCode, string(body))
 	}
@@ -157,14 +159,12 @@ func NewStripeGateway() (*StripeGateway, error) {
 
 // GetConfig 获取支付配置
 func (g *StripeGateway) GetConfig() (interface{}, error) {
-	if g.config == nil {
-		config, err := GetStripeConfig()
-		if err != nil {
-			return nil, err
-		}
-		g.config = config
+	config, err := loadGatewayConfig(g.config, GetStripeConfig)
+	if err != nil {
+		return nil, err
 	}
-	return g.config, nil
+	g.config = config
+	return config, nil
 }
 
 // IsConfigured 检查是否已配置
@@ -174,13 +174,11 @@ func (g *StripeGateway) IsConfigured() bool {
 
 // CreatePayment 创建支付
 func (g *StripeGateway) CreatePayment(orderNo string, amount float64, subject, returnURL, notifyURL string) (interface{}, error) {
-	if g.config == nil {
-		config, err := GetStripeConfig()
-		if err != nil {
-			return nil, err
-		}
-		g.config = config
+	config, err := loadGatewayConfig(g.config, GetStripeConfig)
+	if err != nil {
+		return nil, err
 	}
+	g.config = config
 
 	// Stripe 使用美分作为单位（换算统一走 utils，与支付创建/回调校验同一口径）
 	amountCents := utils.YuanToCents(amount)
@@ -209,14 +207,12 @@ func (g *StripeGateway) CreatePayment(orderNo string, amount float64, subject, r
 
 // VerifyCallback 验证回调签名
 func (g *StripeGateway) VerifyCallback(data map[string]interface{}) bool {
-	if g.config == nil {
-		config, err := GetStripeConfig()
-		if err != nil {
-			return false
-		}
-		g.config = config
+	config, err := loadGatewayConfig(g.config, GetStripeConfig)
+	if err != nil {
+		return false
 	}
-	if g.config == nil || g.config.WebhookSecret == "" {
+	g.config = config
+	if config.WebhookSecret == "" {
 		return false
 	}
 
@@ -229,7 +225,7 @@ func (g *StripeGateway) VerifyCallback(data map[string]interface{}) bool {
 		return false
 	}
 
-	return StripeVerifyWebhook([]byte(rawBody), sigHeader, g.config.WebhookSecret)
+	return StripeVerifyWebhook([]byte(rawBody), sigHeader, config.WebhookSecret)
 }
 
 // GetName 获取网关名称

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -20,6 +21,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// errOrderNotPayable 订单在创建支付事务内已不是 pending（已支付/已取消），
+// 用于把「并发支付/重复提交」映射成 400 而不是 500。
+var errOrderNotPayable = errors.New("order not payable")
 
 // 支付金额换算的统一口径。
 //
@@ -123,21 +128,24 @@ func buildPaymentURLResult(payType, orderNo, transactionID string, amount float6
 }
 
 // createAlipayDirectPayment 处理支付宝直连（AppID+私钥）支付创建。
-// 支持订单（target.Order）与充值（target.Recharge）两类业务；已处理（含成功与失败响应）返回 true，
-// 未配置直连返回 false，由调用方回退到易支付通道。此前 CreatePayment 与 CreateRechargePayment
-// 各有一份逐行重复的实现，现统一收敛于此。
-func createAlipayDirectPayment(c *gin.Context, db *gorm.DB, target paymentTarget, transaction *models.PaymentTransaction, isMobile bool) bool {
+// 支持订单（target.Order）与充值（target.Recharge）两类业务。
+//
+// 返回值语义（CreatePayment 需要据此决定是否补偿已扣余额）：
+//   - handled=false：本渠道未配置，调用方应回退到易支付；
+//   - handled=true, ok=true：已创建成功（或成功响应已写回）；
+//   - handled=true, ok=false：已处理错误响应，但支付**未创建**，调用方需回退已扣余额。
+func createAlipayDirectPayment(c *gin.Context, db *gorm.DB, target paymentTarget, transaction *models.PaymentTransaction, isMobile bool) (handled bool, ok bool) {
 	if !services.IsDirectAlipayConfigured() {
-		return false
+		return false, false
 	}
 	alipayCfg, err := services.GetAlipayConfig()
 	if err != nil {
-		return false
+		return false, false
 	}
 	notifyURL, returnURL := services.BuildPaymentURLs("alipay", target.OrderNo)
 	if alipayCfg.IsProduction && (notifyURL == "" || returnURL == "") {
 		utils.BadRequest(c, "支付宝生产环境支付地址配置无效，请检查支付公网域名配置")
-		return true
+		return true, false
 	}
 	outTradeNo := safeTransactionID(transaction.TransactionID)
 	utils.LogPayment("[CreatePayment] 使用 txID 作为 out_trade_no: %s (order_no: %s)", outTradeNo, target.OrderNo)
@@ -161,14 +169,14 @@ func createAlipayDirectPayment(c *gin.Context, db *gorm.DB, target paymentTarget
 	if perr != nil {
 		utils.LogError("[payment] 直接支付宝失败: %v", perr)
 		utils.BadRequest(c, perr.Error())
-		return true
+		return true, false
 	}
 	paymentURL, paymentMode := payRes.URL, payRes.Mode
 	if target.Order != nil {
 		ptxID := outTradeNo
 		if err := db.Model(target.Order).Update("payment_transaction_id", &ptxID).Error; err != nil {
 			utils.InternalError(c, "更新订单支付信息失败")
-			return true
+			return true, false
 		}
 	}
 	if target.Recharge != nil {
@@ -177,12 +185,12 @@ func createAlipayDirectPayment(c *gin.Context, db *gorm.DB, target paymentTarget
 			"payment_transaction_id": &outTradeNo,
 		}).Error; err != nil {
 			utils.InternalError(c, "更新充值支付信息失败")
-			return true
+			return true, false
 		}
 	}
 	utils.LogPayment("[CreatePayment] ✅ 支付宝订单创建成功 - txID=%s, order_no=%s, mode=%s", outTradeNo, target.OrderNo, paymentMode)
 	utils.Success(c, buildPaymentURLResult("alipay", target.OrderNo, outTradeNo, target.PayAmount, paymentURL, gatewayResponseExtras{"payment_mode": paymentMode}))
-	return true
+	return true, true
 }
 
 func createNonAlipayPayment(db *gorm.DB, payConfig models.PaymentConfig, target paymentTarget, transaction *models.PaymentTransaction) (gin.H, error) {
@@ -629,9 +637,16 @@ func CreatePayment(c *gin.Context) {
 	utils.LogPayment("[CreatePayment] 找到订单 - order_no=%s, package_id=%d, amount=%.2f",
 		order.OrderNo, order.PackageID, target.PayAmount)
 
-	// 余额抵扣：先扣余额，剩余部分走支付网关（条件更新防超扣/竞态）
+	// 支付方式先校验：余额一旦扣除就不应在「支付方式不存在」这种前置错误上白扣
+	var payConfig models.PaymentConfig
+	if err := db.Where("id = ? AND status = ?", req.PaymentMethodID, 1).First(&payConfig).Error; err != nil {
+		utils.NotFound(c, "支付方式不存在或未启用")
+		return
+	}
+
+	// 余额抵扣参数校验（真正扣款在下方事务内，且幂等）
+	requestedBalance := 0.0
 	if req.UseBalance && req.BalanceAmount > 0 {
-		// 校验余额抵扣不超过实付金额
 		if req.BalanceAmount > target.PayAmount+0.005 {
 			utils.BadRequest(c, "余额抵扣金额超过订单金额")
 			return
@@ -641,78 +656,85 @@ func CreatePayment(c *gin.Context) {
 			utils.BadRequest(c, "余额抵扣已关闭")
 			return
 		}
-		// 条件扣款：仅当余额充足才扣（防并发超扣）
-		deductRes := db.Model(&models.User{}).
-			Where("id = ? AND balance >= ?", userID, req.BalanceAmount).
-			UpdateColumn("balance", gorm.Expr("balance - ?", req.BalanceAmount))
-		if deductRes.Error != nil {
-			utils.InternalError(c, "余额抵扣失败")
-			return
+		requestedBalance = utils.Round2(req.BalanceAmount)
+	}
+
+	// 事务：确认订单仍可支付 → 幂等余额抵扣 → 创建支付交易。
+	// 三者同事务，避免「扣了余额却没交易」或「重复调用重复扣款」。
+	var transaction *models.PaymentTransaction
+	paymentAmount := target.PayAmount
+	txErr := db.Transaction(func(tx *gorm.DB) error {
+		var fresh models.Order
+		if err := tx.Where("id = ? AND user_id = ? AND status = ?", order.ID, userID, models.OrderStatusPending).
+			First(&fresh).Error; err != nil {
+			return errOrderNotPayable
 		}
-		if deductRes.RowsAffected == 0 {
+		deducted, err := services.ApplyOrderBalanceDeduction(tx, &fresh, requestedBalance)
+		if err != nil {
+			return err
+		}
+		paymentAmount = utils.Round2(target.PayAmount - deducted)
+		if paymentAmount < 0 {
+			paymentAmount = 0
+		}
+		payTarget := *target
+		payTarget.Order = &fresh
+		payTarget.PayAmount = paymentAmount
+		txn, err := createPaymentTransaction(tx, userID, req.PaymentMethodID, payTarget)
+		if err != nil {
+			return err
+		}
+		transaction = txn
+		*target = payTarget
+		return nil
+	})
+	if txErr != nil {
+		switch {
+		case errors.Is(txErr, errOrderNotPayable):
+			utils.BadRequest(c, "订单已支付或已取消")
+		case errors.Is(txErr, services.ErrInsufficientBalance):
 			utils.BadRequest(c, "余额不足，无法抵扣")
-			return
+		default:
+			utils.SysError("payment", fmt.Sprintf("创建支付事务失败: order=%s user=%d err=%v", order.OrderNo, userID, txErr))
+			utils.InternalError(c, "创建支付交易失败")
 		}
-		// 记录余额抵扣到订单 ExtraData（回调激活时读取，避免重复扣/漏扣）
-		var extraData map[string]interface{}
-		if order.ExtraData != nil {
-			_ = json.Unmarshal([]byte(*order.ExtraData), &extraData)
-		}
-		if extraData == nil {
-			extraData = make(map[string]interface{})
-		}
-		extraData["balance_deducted"] = utils.Round2(req.BalanceAmount)
-		extraJSON, _ := json.Marshal(extraData)
-		if err := db.Model(&models.Order{}).Where("id = ?", order.ID).Update("extra_data", string(extraJSON)).Error; err != nil {
-			utils.InternalError(c, "记录余额抵扣失败")
-			return
-		}
-		// 记录余额流水（读取扣款前后余额）
-		var balUser models.User
-		if err := db.Select("balance").First(&balUser, userID).Error; err == nil {
-			balAfter := balUser.Balance
-			balBefore := utils.Round2(balAfter + req.BalanceAmount)
-			db.Create(&models.BalanceLog{
-				UserID: userID, ChangeType: "order_balance_deduct", Amount: -utils.Round2(req.BalanceAmount),
-				BalanceBefore: balBefore, BalanceAfter: balAfter,
-				Description: &[]string{fmt.Sprintf("订单 %s 余额抵扣", order.OrderNo)}[0],
-			})
-		}
-		// 剩余支付金额
-		target.PayAmount = utils.Round2(target.PayAmount - req.BalanceAmount)
-		utils.LogPayment("[CreatePayment] 余额抵扣 %.2f，剩余支付 %.2f", req.BalanceAmount, target.PayAmount)
-	}
-
-	var payConfig models.PaymentConfig
-	if err := db.Where("id = ? AND status = ?", req.PaymentMethodID, 1).First(&payConfig).Error; err != nil {
-		utils.NotFound(c, "支付方式不存在或未启用")
 		return
 	}
+	utils.LogPayment("[CreatePayment] 余额抵扣后应付 %.2f（订单已抵扣 %.2f）",
+		target.PayAmount, services.OrderBalanceDeducted(target.Order.ExtraData))
 
-	transaction, err := createPaymentTransaction(db, userID, req.PaymentMethodID, *target)
-	if err != nil {
-		utils.InternalError(c, "创建支付交易失败")
-		return
+	// 网关创建失败时补偿已扣余额（避免「余额被扣但拿不到支付链接」）。
+	// 只退余额、不删 PaymentTransaction：网关侧可能已建单，删交易会让回调找不到订单。
+	refundBalanceOnFailure := func() {
+		if _, err := services.RefundOrderBalanceDeduction(db, order.ID); err != nil {
+			utils.SysError("payment", fmt.Sprintf("支付创建失败后回退余额抵扣失败: order=%s err=%v", order.OrderNo, err))
+		}
 	}
 
 	if payConfig.PayType == "alipay" {
 		// 直连支付宝（未配置时回退易支付）
-		if createAlipayDirectPayment(c, db, *target, transaction, req.IsMobile) {
+		if handled, ok := createAlipayDirectPayment(c, db, *target, transaction, req.IsMobile); handled {
+			if !ok {
+				refundBalanceOnFailure()
+			}
 			return
 		}
 
 		epayCfg, err := services.GetEpayConfig()
 		if err != nil {
+			refundBalanceOnFailure()
 			utils.BadRequest(c, "支付宝配置不完整，请检查 AppID、私钥等配置")
 			return
 		}
 		notifyURL, returnURL := services.BuildPaymentURLs("epay", order.OrderNo)
 		paymentURL, err := services.EpayCreateOrder(epayCfg, "alipay", safeTransactionID(transaction.TransactionID), target.Subject, fmt.Sprintf("%.2f", target.PayAmount), notifyURL, returnURL)
 		if err != nil {
+			refundBalanceOnFailure()
 			utils.InternalError(c, "创建支付订单失败: "+err.Error())
 			return
 		}
-		if err := updateOrderPaymentInfo(db, order, "epay", safeTransactionID(transaction.TransactionID)); err != nil {
+		if err := updateOrderPaymentInfo(db, target.Order, "epay", safeTransactionID(transaction.TransactionID)); err != nil {
+			refundBalanceOnFailure()
 			utils.InternalError(c, "保存订单支付信息失败: "+err.Error())
 			return
 		}
@@ -722,6 +744,7 @@ func CreatePayment(c *gin.Context) {
 
 	result, err := createNonAlipayPayment(db, payConfig, *target, transaction)
 	if err != nil {
+		refundBalanceOnFailure()
 		message := err.Error()
 		if strings.Contains(message, "未配置") {
 			utils.BadRequest(c, message)
@@ -771,7 +794,7 @@ func CreateRechargePayment(c *gin.Context) {
 
 	if payConfig.PayType == "alipay" {
 		// 直连支付宝（未配置时回退易支付）
-		if createAlipayDirectPayment(c, db, *target, transaction, req.IsMobile) {
+		if handled, _ := createAlipayDirectPayment(c, db, *target, transaction, req.IsMobile); handled {
 			return
 		}
 
@@ -915,7 +938,7 @@ func tryCompensateAlipayPayment(db *gorm.DB, transaction *models.PaymentTransact
 		}
 		return transaction.Status, nil
 	}
-	if strings.HasPrefix(*transaction.TransactionID, "RCH") == false && transaction.OrderID == 0 {
+	if !strings.HasPrefix(*transaction.TransactionID, "RCH") && transaction.OrderID == 0 {
 		return transaction.Status, nil
 	}
 
@@ -1104,11 +1127,27 @@ func handleEpayRechargeCallback(db *gorm.DB, txID string) error {
 	return nil
 }
 
+// handleGatewayOrderCallback 处理「网关订单回调」：把订单置 paid 并激活订阅。
+//
+// 与订单过期竞态的处理（review/01-backend.md P1-3）：调度器会把超时的 pending 订单
+// 置为 expired，而网关回调可能晚到。这里选择「支付成功优先、允许 expired 订单补开通」：
+// 用户已真实付款时不应丢服务；若订单上有余额抵扣且已按过期退回，则记录告警日志供人工对账
+// （宁可多给用户一点，也不要出现「钱收了、服务没有」）。
 func handleGatewayOrderCallback(db *gorm.DB, transaction *models.PaymentTransaction, paymentMethod string) error {
+	payableStatuses := callbackPayableOrderStatuses()
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var order models.Order
-		if err := tx.Where("id = ? AND status = ?", transaction.OrderID, models.OrderStatusPending).First(&order).Error; err != nil {
+		if err := tx.Where("id = ? AND status IN ?", transaction.OrderID, payableStatuses).First(&order).Error; err != nil {
 			return err // Already processed or not found
+		}
+		if order.Status == models.OrderStatusExpired {
+			utils.SysWarn("payment", fmt.Sprintf("%s回调命中的订单已过期(_expired)，按支付成功补开通: order=%s tx=%s",
+				paymentMethod, order.OrderNo, safeTransactionID(transaction.TransactionID)))
+			if services.OrderBalanceDeducted(order.ExtraData) <= 0 &&
+				services.ParseOrderExtraData(order.ExtraData)["balance_refunded"] == true {
+				utils.SysWarn("payment", fmt.Sprintf("订单余额抵扣已按过期退回，回调又补开通，需人工对账: order=%s tx=%s",
+					order.OrderNo, safeTransactionID(transaction.TransactionID)))
+			}
 		}
 
 		now := time.Now()
@@ -1116,13 +1155,20 @@ func handleGatewayOrderCallback(db *gorm.DB, transaction *models.PaymentTransact
 		if transaction.TransactionID != nil {
 			txIDStr = *transaction.TransactionID
 		}
-		if err := tx.Model(&order).Updates(map[string]interface{}{
-			"status":                 models.OrderStatusPaid,
-			"payment_method_name":    &paymentMethod,
-			"payment_time":           &now,
-			"payment_transaction_id": &txIDStr,
-		}).Error; err != nil {
-			return err
+		// 条件更新 + RowsAffected 校验：并发回调只有一方能把订单推进到 paid
+		markRes := tx.Model(&models.Order{}).
+			Where("id = ? AND status IN ?", order.ID, payableStatuses).
+			Updates(map[string]interface{}{
+				"status":                 models.OrderStatusPaid,
+				"payment_method_name":    &paymentMethod,
+				"payment_time":           &now,
+				"payment_transaction_id": &txIDStr,
+			})
+		if markRes.Error != nil {
+			return markRes.Error
+		}
+		if markRes.RowsAffected == 0 {
+			return fmt.Errorf("订单状态已变化，无法标记已支付: order_id=%d", order.ID)
 		}
 		if err := services.ActivateSubscription(tx, &order, paymentMethod); err != nil {
 			return fmt.Errorf("激活订阅失败: %w", err)
@@ -1134,6 +1180,14 @@ func handleGatewayOrderCallback(db *gorm.DB, transaction *models.PaymentTransact
 		return err
 	}
 	return nil
+}
+
+// callbackPayableOrderStatuses 支付回调可处理的订单状态。
+//
+// pending：正常待支付；expired：调度器已把超时订单置过期，但网关回调晚到——
+// 用户已真实付款，选择「支付成功优先」允许补开通（见 handleGatewayOrderCallback）。
+func callbackPayableOrderStatuses() []string {
+	return []string{models.OrderStatusPending, models.OrderStatusExpired}
 }
 
 func handleAlipayNotify(c *gin.Context, db *gorm.DB) {

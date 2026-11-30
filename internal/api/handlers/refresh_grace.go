@@ -25,6 +25,7 @@ const refreshRotateGracePeriod = 60 * time.Second
 const refreshRotateMaxEntries = 20000
 
 type rotatedTokenPair struct {
+	userID       uint
 	accessToken  string
 	refreshToken string
 	expireAt     time.Time
@@ -36,7 +37,8 @@ var (
 )
 
 // storeRotatedRefreshResult 记录「旧 token 哈希 → 刚签发的新令牌对」。
-func storeRotatedRefreshResult(oldHash, accessToken, newRefreshToken string) {
+// userID 用于登出时按用户清理全部宽限记录（否则旧 token 可在 60 秒窗口内重放绕吊销）。
+func storeRotatedRefreshResult(oldHash string, userID uint, accessToken, newRefreshToken string) {
 	rotatedJanitorOnce.Do(startRotatedRefreshJanitor)
 
 	if countRotatedRefreshEntries() >= refreshRotateMaxEntries {
@@ -46,6 +48,7 @@ func storeRotatedRefreshResult(oldHash, accessToken, newRefreshToken string) {
 		})
 	}
 	rotatedRefreshCache.Store(oldHash, &rotatedTokenPair{
+		userID:       userID,
 		accessToken:  accessToken,
 		refreshToken: newRefreshToken,
 		expireAt:     time.Now().Add(refreshRotateGracePeriod),
@@ -69,6 +72,20 @@ func lookupRotatedRefreshResult(oldHash string) (accessToken, refreshToken strin
 // deleteRotatedRefreshResult 主动清除某条宽限记录（登出时用：登出必须立刻生效）。
 func deleteRotatedRefreshResult(oldHash string) {
 	rotatedRefreshCache.Delete(oldHash)
+}
+
+// deleteRotatedRefreshResultsForUser 清除某用户的全部轮换宽限记录。
+// 登出语义：当前会话不再保留任何「旧 token 可重放」的窗口。
+func deleteRotatedRefreshResultsForUser(userID uint) {
+	if userID == 0 {
+		return
+	}
+	rotatedRefreshCache.Range(func(k, v any) bool {
+		if pair, ok := v.(*rotatedTokenPair); ok && pair.userID == userID {
+			rotatedRefreshCache.Delete(k)
+		}
+		return true
+	})
 }
 
 func countRotatedRefreshEntries() int {

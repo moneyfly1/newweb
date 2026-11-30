@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"cboard/v2/internal/utils"
 )
 
 // Asset 一个发布资产
@@ -41,7 +43,7 @@ func Latest(repo string, prefixes []string, token string) (*Release, error) {
 	if len(prefixes) == 0 {
 		prefixes = DefaultProxyPrefixes
 	}
-	candidates := buildCandidateURLs(apiURL, prefixes)
+	candidates := utils.BuildDownloadCandidates(apiURL, prefixes)
 
 	var lastErr error
 	for _, cand := range candidates {
@@ -84,35 +86,6 @@ func fetchOne(url, token string) (*Release, error) {
 	return &rel, nil
 }
 
-func buildCandidateURLs(rawURL string, prefixes []string) []string {
-	out := make([]string, 0, len(prefixes)+1)
-	seen := make(map[string]struct{})
-	for _, p := range prefixes {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		var cand string
-		switch {
-		case p == "{url}" || strings.EqualFold(p, "direct"):
-			cand = rawURL
-		case strings.Contains(p, "{url}"):
-			cand = strings.ReplaceAll(p, "{url}", rawURL)
-		default:
-			cand = strings.TrimRight(p, "/") + "/" + rawURL
-		}
-		if _, ok := seen[cand]; ok {
-			continue
-		}
-		seen[cand] = struct{}{}
-		out = append(out, cand)
-	}
-	if _, ok := seen[rawURL]; !ok {
-		out = append(out, rawURL)
-	}
-	return out
-}
-
 // TagInfo 一个 tag（用于仓库还没有 Release 资产时回退取版本号）
 type TagInfo struct {
 	Name string `json:"name"`
@@ -129,7 +102,7 @@ func LatestTag(repo string, prefixes []string, token string) (string, error) {
 		prefixes = DefaultProxyPrefixes
 	}
 	var lastErr error
-	for _, cand := range buildCandidateURLs(apiURL, prefixes) {
+	for _, cand := range utils.BuildDownloadCandidates(apiURL, prefixes) {
 		tags, err := fetchTags(cand, token)
 		if err != nil {
 			lastErr = err
@@ -154,7 +127,7 @@ func LatestListed(repo string, prefixes []string, token string) (*Release, error
 		prefixes = DefaultProxyPrefixes
 	}
 	var lastErr error
-	for _, cand := range buildCandidateURLs(apiURL, prefixes) {
+	for _, cand := range utils.BuildDownloadCandidates(apiURL, prefixes) {
 		list, err := fetchReleaseList(cand, token)
 		if err != nil {
 			lastErr = err

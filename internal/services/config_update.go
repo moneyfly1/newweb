@@ -41,7 +41,7 @@ type subscriptionFetchCache struct {
 type ConfigUpdateService struct {
 	mu             sync.Mutex
 	running        bool
-	logs           []LogEntry
+	logs           serviceLogBuffer
 	runStopCh      chan struct{}
 	scheduleStopCh chan struct{}
 	ticker         *time.Ticker
@@ -55,9 +55,7 @@ var (
 
 func GetConfigUpdateService() *ConfigUpdateService {
 	configUpdateOnce.Do(func() {
-		configUpdateInstance = &ConfigUpdateService{
-			logs: make([]LogEntry, 0),
-		}
+		configUpdateInstance = &ConfigUpdateService{}
 	})
 	return configUpdateInstance
 }
@@ -75,31 +73,15 @@ func (s *ConfigUpdateService) IsScheduled() bool {
 }
 
 func (s *ConfigUpdateService) GetLogs() []LogEntry {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	copied := make([]LogEntry, len(s.logs))
-	copy(copied, s.logs)
-	return copied
+	return s.logs.list()
 }
 
 func (s *ConfigUpdateService) ClearLogs() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.logs = make([]LogEntry, 0)
+	s.logs.clear()
 }
 
 func (s *ConfigUpdateService) addLog(level, message string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry := LogEntry{
-		Time:    time.Now().Format(utils.LayoutDateTime),
-		Message: message,
-		Level:   level,
-	}
-	s.logs = append(s.logs, entry)
-	if len(s.logs) > 500 {
-		s.logs = s.logs[len(s.logs)-500:]
-	}
+	s.logs.add(level, message)
 	log.Printf("[ConfigUpdate][%s] %s", level, message)
 }
 
@@ -141,15 +123,7 @@ func (s *ConfigUpdateService) Stop() {
 }
 
 func (s *ConfigUpdateService) addLogUnlocked(level, message string) {
-	entry := LogEntry{
-		Time:    time.Now().Format(utils.LayoutDateTime),
-		Message: message,
-		Level:   level,
-	}
-	s.logs = append(s.logs, entry)
-	if len(s.logs) > 500 {
-		s.logs = s.logs[len(s.logs)-500:]
-	}
+	s.logs.add(level, message)
 }
 
 // StartSchedule starts the background scheduled updater.
@@ -174,42 +148,26 @@ func (s *ConfigUpdateService) StartSchedule() {
 
 	s.addLog("info", fmt.Sprintf("定时更新已启动，间隔 %d 分钟", interval))
 
-	go func() {
-		for {
-			select {
-			case <-s.ticker.C:
-				s.mu.Lock()
-				if s.running {
-					s.mu.Unlock()
-					continue
-				}
-				s.running = true
-				s.mu.Unlock()
-				s.runUpdate()
-				s.mu.Lock()
-				s.running = false
-				s.mu.Unlock()
-			case <-s.scheduleStopCh:
-				return
-			}
+	go runScheduleLoop(s.ticker, s.scheduleStopCh, func() {
+		s.mu.Lock()
+		if s.running {
+			s.mu.Unlock()
+			return
 		}
-	}()
+		s.running = true
+		s.mu.Unlock()
+		s.runUpdate()
+		s.mu.Lock()
+		s.running = false
+		s.mu.Unlock()
+	})
 }
 
 // StopSchedule stops the background scheduled updater.
 func (s *ConfigUpdateService) StopSchedule() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ticker != nil {
-		s.ticker.Stop()
-	}
-	if s.scheduleStopCh != nil {
-		select {
-		case <-s.scheduleStopCh:
-		default:
-			close(s.scheduleStopCh)
-		}
-	}
+	stopScheduleTicker(s.ticker, s.scheduleStopCh)
 	s.scheduled = false
 	s.addLogUnlocked("info", "定时更新已停止")
 }

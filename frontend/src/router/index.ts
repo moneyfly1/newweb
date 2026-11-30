@@ -1,8 +1,9 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { prefetchCSRFToken } from '@/utils/request'
+import { handleChunkLoadError, isChunkLoadError } from '@/utils/errorBoundary'
+import { exitImpersonationToAdmin, isImpersonating } from '@/utils/impersonation'
 
-const viewLoaders = {
+const rawViewLoaders = {
   Login: () => import('@/views/auth/Login.vue'),
   Register: () => import('@/views/auth/Register.vue'),
   ForgotPassword: () => import('@/views/auth/ForgotPassword.vue'),
@@ -53,6 +54,28 @@ const viewLoaders = {
   AdminEmailQueue: () => import('@/views/admin/email-queue/Index.vue'),
   NotFound: () => import('@/views/NotFound.vue'),
 } satisfies Record<string, () => Promise<unknown>>
+
+/**
+ * KeepAlive 的 include 按组件 name 匹配，而 <script setup> 未写 defineOptions 时
+ * 组件名取自文件名 —— views 下各页面的 Index.vue 全部叫 "Index"，UserLayout/AdminLayout
+ * 里按路由名写的 include 名单因此完全失效（切换菜单每次重挂载）。
+ *
+ * 这里在懒加载完成时给组件补上「路由名」作为 name（KeepAlive 取 name || __name），
+ * 一处修复即覆盖用户端与后台所有页面，也避免逐文件 defineOptions 与其它改动产生冲突。
+ * 注意：支付结果页 PaymentReturn 不在任何 include 名单内，保持不缓存。
+ */
+const viewLoaders = Object.fromEntries(
+  (Object.keys(rawViewLoaders) as (keyof typeof rawViewLoaders)[]).map((name) => {
+    const load = rawViewLoaders[name]
+    const namedLoader = () =>
+      load().then((mod: any) => {
+        const component = mod?.default
+        if (component && !component.name) component.name = name
+        return mod
+      })
+    return [name, namedLoader]
+  }),
+) as Record<keyof typeof rawViewLoaders, () => Promise<any>>
 
 const preloadedViews = new Set<string>()
 
@@ -161,22 +184,63 @@ const router = createRouter({
   },
 })
 
+// 懒加载失败兜底（P0）：发版后旧标签页拉不到已删除的 chunk，
+// 导航会直接失败并让 RouterView 停在上一个画面/空白。这里统一识别并自动刷新一次。
+router.onError((error, to) => {
+  if (isChunkLoadError(error)) {
+    handleChunkLoadError()
+    return
+  }
+  ;(window as any).__lastRouterError = { error, to: to?.fullPath, at: Date.now() }
+  console.error('[router-error]', to?.fullPath, error)
+})
+
+function isSessionExpired(error: any): boolean {
+  const status = error?.response?.status ?? error?.status
+  // request 拦截器在 refresh 失败后抛的固定文案（此时没有 response 引用）
+  return status === 401 || error?.message === '登录已过期，请重新登录'
+}
+
 router.beforeEach(async (to, _from, next) => {
   const userStore = useUserStore()
+  /**
+   * 管理员「以用户身份查看」：旁观会话只存在于本标签页的 sessionStorage
+   * （见 utils/impersonation.ts），store 初始化时已优先读取它。
+   * 这里只做两件事：缺 user_info 时补齐；禁止旁观标签页进入后台路由。
+   */
+  const impersonating = isImpersonating()
 
   if (userStore.token && !userStore.userInfo) {
     try {
       await userStore.fetchUser()
-    } catch {
-      userStore.logout(true)
-      return next('/login')
+    } catch (e: any) {
+      if (isSessionExpired(e)) {
+        if (impersonating) {
+          // 旁观会话失效：回管理后台（有快照），没有快照只能回登录页
+          const restored = exitImpersonationToAdmin()
+          if (restored) {
+            window.location.assign('/admin')
+            return
+          }
+        }
+        userStore.logout(true)
+        if (to.meta.guest) return next()
+        // 携带原始目标路由，登录成功后跳回（深链接如 /tickets/5 不丢失）
+        const redirect = encodeURIComponent(to.fullPath)
+        return next(`/login?redirect=${redirect}`)
+      }
+      // 网络抖动/5xx 不清登录态（旧逻辑会在弱网时把用户踢下线）：
+      // 继续导航，页面内的请求失败各自提示重试即可。
     }
   }
 
   if (to.meta.auth && !userStore.isLoggedIn) {
-    // 携带原始目标路由，登录成功后跳回（深链接如 /tickets/5 不丢失）
     const redirect = encodeURIComponent(to.fullPath)
     return next(`/login?redirect=${redirect}`)
+  }
+  // 旁观标签页不能进后台：它的管理员快照只在 sessionStorage 里，进后台只会用看用户 token 打后台接口
+  if (impersonating && (to.meta.admin || String(to.path || '').startsWith('/admin'))) {
+    return next('/')
   }
   if (to.meta.guest && userStore.isLoggedIn) {
     return next(userStore.isAdmin ? '/admin' : '/')

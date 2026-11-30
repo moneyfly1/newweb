@@ -44,8 +44,7 @@ func AdminApplyDomainSettings(c *gin.Context) {
 		SubscriptionMirror []string `json:"subscription_mirrors"`
 		BackupSiteURL      *string  `json:"backup_site_url"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 

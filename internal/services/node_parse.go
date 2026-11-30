@@ -2,7 +2,6 @@ package services
 
 import (
 	"cboard/v2/internal/models"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"gopkg.in/yaml.v3"
@@ -206,24 +205,9 @@ func ExtractDomainPortFromNodeLink(link string) (string, int, error) {
 }
 
 func extractDomainPortFromVmessLink(link string) (string, int, error) {
-	encoded := strings.TrimPrefix(link, "vmess://")
-	encodedBase64 := encoded
-	if idx := strings.Index(encodedBase64, "?"); idx != -1 {
-		encodedBase64 = encodedBase64[:idx]
-	}
-	if idx := strings.Index(encodedBase64, "#"); idx != -1 {
-		encodedBase64 = encodedBase64[:idx]
-	}
-
-	decoded, err := base64.StdEncoding.DecodeString(encodedBase64)
+	decoded, err := decodeVmessBase64Payload(link)
 	if err != nil {
-		decoded, err = base64.RawStdEncoding.DecodeString(encodedBase64)
-		if err != nil {
-			decoded, err = base64.RawURLEncoding.DecodeString(encodedBase64)
-			if err != nil {
-				return "", 0, err
-			}
-		}
+		return "", 0, err
 	}
 
 	var vmessConfig map[string]interface{}

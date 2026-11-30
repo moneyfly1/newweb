@@ -457,7 +457,7 @@ func buildSubscriptionContext(c *gin.Context) *subscriptionContext {
 		deviceID := device.ID
 		ipAddr := ip
 		pool := worker.GetDefaultPool()
-		pool.Submit(func() {
+		if err := pool.Submit(func() {
 			// 异步任务里 DB 句柄必须自取并判空：数据库不可用时应安静跳过，
 			// 而不是让整个进程在这个后台 goroutine 里 panic。
 			db := database.GetDB()
@@ -470,7 +470,10 @@ func buildSubscriptionContext(c *gin.Context) *subscriptionContext {
 					utils.SysError("subscription", fmt.Sprintf("更新设备地区失败: device=%d err=%v", deviceID, err))
 				}
 			}
-		})
+		}); err != nil {
+			// 池满时降级：地区信息不是关键路径，跳过即可，绝不阻塞订阅请求
+			utils.SysWarn("subscription", fmt.Sprintf("设备地区异步任务提交失败（worker 池满）: device=%d", deviceID))
+		}
 	} else {
 		// 使用 worker 池异步更新设备访问记录，消除高并发下的 DB 行锁瓶颈
 		deviceID := device.ID
@@ -479,7 +482,7 @@ func buildSubscriptionContext(c *gin.Context) *subscriptionContext {
 		oldIP := device.IPAddress
 
 		pool := worker.GetDefaultPool()
-		pool.Submit(func() {
+		if err := pool.Submit(func() {
 			// 异步任务里 DB 句柄必须判空：数据库不可用时应安静跳过，
 			// 而不是让整个进程在这个后台 goroutine 里 panic。
 			asyncDB := database.GetDB()
@@ -550,7 +553,10 @@ func buildSubscriptionContext(c *gin.Context) *subscriptionContext {
 					}
 				}
 			}
-		})
+		}); err != nil {
+			// 池满时降级：设备访问记录/地区更新可下次再补，不阻塞订阅下发
+			utils.SysWarn("subscription", fmt.Sprintf("设备访问记录异步任务提交失败（worker 池满）: device=%d", deviceID))
+		}
 	}
 
 	return ctx
@@ -965,6 +971,21 @@ func GetSubscription(c *gin.Context) {
 	c.String(http.StatusOK, responseData)
 }
 
+// subscriptionClientClass 返回会影响「下发节点内容」的客户端类别。
+//
+// 背景（review/01-backend P3）：通用订阅里 V2RayN 会额外剔除 socks/socks5 节点，
+// 而其它 universal 客户端不会；此前缓存 key 只含 subType，导致同 token 下
+// V2RayN 与 Hiddify 等客户端可能互相拿到对方的裁剪结果（缓存串味）。
+func subscriptionClientClass(ctx *subscriptionContext, subType string) string {
+	if ctx != nil && ctx.ClientInfo != nil && isV2RayNClient(ctx.ClientInfo.SoftwareName) {
+		return "v2rayn"
+	}
+	if subType == "shadowrocket" {
+		return "shadowrocket"
+	}
+	return "generic"
+}
+
 func buildSubscriptionPayloadCacheKey(ctx *subscriptionContext, subType string, excludedProtocols []string) string {
 	nodeVersion := int64(0)
 	for _, node := range ctx.Nodes {
@@ -977,7 +998,7 @@ func buildSubscriptionPayloadCacheKey(ctx *subscriptionContext, subType string, 
 		excludePart = strings.Join(excludedProtocols, ",")
 	}
 	return fmt.Sprintf(
-		"sub_payload:%d:%s:expire:%d:devices:%d:%d:nodes:%d:%d:exclude:%s",
+		"sub_payload:%d:%s:expire:%d:devices:%d:%d:nodes:%d:%d:exclude:%s:client:%s",
 		ctx.Sub.ID,
 		subType,
 		ctx.Sub.ExpireTime.Unix(),
@@ -986,6 +1007,7 @@ func buildSubscriptionPayloadCacheKey(ctx *subscriptionContext, subType string, 
 		len(ctx.Nodes),
 		nodeVersion,
 		excludePart,
+		subscriptionClientClass(ctx, subType),
 	)
 }
 
@@ -1105,13 +1127,11 @@ func GetUserSubscription(c *gin.Context) {
 
 func GetSubscriptionDevices(c *gin.Context) {
 	userID := c.MustGet("user_id").(uint)
-	var sub models.Subscription
-	if err := database.GetDB().Where("user_id = ?", userID).First(&sub).Error; err != nil {
+	devices, hasSub := currentUserDevices(userID)
+	if !hasSub {
 		utils.Success(c, []interface{}{})
 		return
 	}
-	var devices []models.Device
-	database.GetDB().Where("subscription_id = ? AND is_active = ?", sub.ID, true).Limit(100).Find(&devices)
 	utils.Success(c, devices)
 }
 
@@ -1151,92 +1171,6 @@ func ResetSubscription(c *gin.Context) {
 	go services.NotifyUser(userID, "subscription_reset", map[string]string{"reset_by": "您自己"})
 	utils.Success(c, gin.H{"new_url": newURL})
 	utils.CreateSubscriptionLog(sub.ID, userID, "reset", "user", &userID, "用户自助重置订阅", nil, nil)
-}
-
-func ConvertToBalance(c *gin.Context) {
-	userID := c.MustGet("user_id").(uint)
-	db := database.GetDB()
-
-	pricePerDeviceYear := utils.GetFloatSetting("custom_package_price_per_device_year", 40)
-	if pricePerDeviceYear <= 0 {
-		utils.BadRequest(c, "无法计算订阅价值")
-		return
-	}
-
-	var convertedAmount float64
-	var newBalance float64
-
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var sub models.Subscription
-		if err := tx.Where("user_id = ? AND status = ?", userID, models.SubStatusActive).First(&sub).Error; err != nil {
-			return fmt.Errorf("no_sub")
-		}
-		remaining := time.Until(sub.ExpireTime).Hours() / 24
-		if remaining <= 0 {
-			return fmt.Errorf("expired")
-		}
-		value := utils.Round2(float64(sub.DeviceLimit) * pricePerDeviceYear * (remaining / 365.0))
-		if value <= 0 {
-			return fmt.Errorf("zero_value")
-		}
-
-		// 使用原子操作更新余额，防止竞态
-		if err := tx.Model(&models.User{}).Where("id = ?", userID).
-			Update("balance", gorm.Expr("balance + ?", value)).Error; err != nil {
-			return err
-		}
-
-		now := time.Now()
-		// 条件更新 + RowsAffected 校验：仅当订阅仍为 active 时才置为 disabled，
-		// 防止并发请求对同一订阅重复折现（双倍入账）。
-		disableRes := tx.Model(&sub).Where("status = ?", models.SubStatusActive).Updates(map[string]interface{}{
-			"status": models.SubStatusDisabled, "is_active": false, "expire_time": now, "package_id": nil,
-		})
-		if disableRes.Error != nil {
-			return disableRes.Error
-		}
-		if disableRes.RowsAffected == 0 {
-			return fmt.Errorf("already_converted")
-		}
-
-		convertedAmount = value
-		// 读取更新后的余额
-		var u models.User
-		if err := tx.Select("balance").First(&u, userID).Error; err != nil {
-			return err
-		}
-		newBalance = u.Balance
-		return nil
-	})
-
-	if err != nil {
-		switch err.Error() {
-		case "no_sub":
-			utils.NotFound(c, "暂无有效订阅")
-		case "expired":
-			utils.BadRequest(c, "订阅已过期")
-		case "zero_value":
-			utils.BadRequest(c, "无法计算订阅价值")
-		case "already_converted":
-			utils.BadRequest(c, "订阅已转换或已失效")
-		default:
-			utils.InternalError(c, "转换失败")
-		}
-		return
-	}
-
-	utils.CreateBalanceLogEntry(userID, "refund", convertedAmount, newBalance-convertedAmount, newBalance, nil,
-		fmt.Sprintf("订阅转余额 (%.2f元)", convertedAmount), c)
-
-	var sub models.Subscription
-	db.Where("user_id = ?", userID).First(&sub)
-	utils.CreateSubscriptionLog(sub.ID, userID, "deactivate", "user", &userID,
-		fmt.Sprintf("订阅转余额: %.2f元", convertedAmount), nil, nil)
-
-	utils.Success(c, gin.H{
-		"converted_amount": convertedAmount,
-		"new_balance":      newBalance,
-	})
 }
 
 func SendSubscriptionEmail(c *gin.Context) {

@@ -60,8 +60,7 @@ func AdminCreateNode(c *gin.Context) {
 		IsRecommended bool    `json:"is_recommended"`
 		OrderIndex    int     `json:"order_index"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 	node := models.Node{
@@ -79,9 +78,8 @@ func AdminCreateNode(c *gin.Context) {
 }
 
 func AdminUpdateNode(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的节点ID")
+	id, ok := parseIDParamValue(c, "id", "无效的节点ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -92,25 +90,14 @@ func AdminUpdateNode(c *gin.Context) {
 	}
 
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
-	allowed := map[string]bool{
+	updates := filterAllowedUpdates(req, map[string]bool{
 		"name": true, "region": true, "type": true, "status": true, "description": true,
 		"config": true, "is_recommended": true, "is_active": true, "is_manual": true,
 		"order_index": true, "source_index": true, "pinned_online": true,
-	}
-	updates := make(map[string]interface{})
-	for k, v := range req {
-		if !allowed[k] {
-			continue
-		}
-		if v == nil {
-			continue // null 剔除，防 GORM Updates(map) 写 SQL NULL 清空字段
-		}
-		updates[k] = v
-	}
+	})
 	if len(updates) == 0 {
 		utils.BadRequest(c, "无有效更新字段")
 		return
@@ -131,9 +118,8 @@ func AdminUpdateNode(c *gin.Context) {
 }
 
 func AdminGetNode(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的节点ID")
+	id, ok := parseIDParamValue(c, "id", "无效的节点ID")
+	if !ok {
 		return
 	}
 	var node models.Node
@@ -145,9 +131,8 @@ func AdminGetNode(c *gin.Context) {
 }
 
 func AdminDeleteNode(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的节点ID")
+	id, ok := parseIDParamValue(c, "id", "无效的节点ID")
+	if !ok {
 		return
 	}
 	if err := database.GetDB().Delete(&models.Node{}, id).Error; err != nil {
@@ -165,8 +150,7 @@ func AdminImportNodes(c *gin.Context) {
 		URL   string `json:"url"`
 		Links string `json:"links"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 
@@ -205,31 +189,14 @@ func AdminImportNodes(c *gin.Context) {
 }
 
 func AdminTestNode(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的节点ID")
+	node, ok := loadNodeForConnectivityTest(c)
+	if !ok {
 		return
 	}
 	db := database.GetDB()
-	var node models.Node
-	if err := db.First(&node, id).Error; err != nil {
-		utils.NotFound(c, "节点不存在")
-		return
-	}
-	if node.Config == nil || *node.Config == "" {
-		utils.BadRequest(c, "节点无配置信息")
-		return
-	}
-
-	latency, reachable := services.TestNodeConnectivity(*node.Config)
+	latency, reachable, status := nodeConnectivityStatus(node)
 	now := time.Now()
-	status := models.NodeStatusOffline
-	if reachable {
-		status = models.NodeStatusOnline
-	}
-	if err := db.Model(&node).Updates(map[string]interface{}{
-		"status": status, "latency": latency, "last_test": &now,
-	}).Error; err != nil {
+	if err := saveNodeTestResult(db, node, latency, reachable, now); err != nil {
 		utils.InternalError(c, "更新节点测试结果失败")
 		return
 	}
@@ -252,8 +219,7 @@ func AdminBatchNodeAction(c *gin.Context) {
 		IDs    []uint `json:"ids" binding:"required"`
 		Action string `json:"action" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	if len(req.IDs) == 0 {

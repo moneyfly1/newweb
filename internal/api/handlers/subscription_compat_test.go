@@ -106,6 +106,9 @@ func TestLegacySubscribeRouteUsesCurrentSubscriptionControls(t *testing.T) {
 	r.GET("/api/v1/subscribe/:url", GetSubscription)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/subscribe/old-token?type=clash", nil)
+	// 订阅入口有「脚本/预览 UA 直接返回空内容」的访问控制；这里必须带客户端 UA，
+	// 否则请求在 UA 门禁处就被拦下，测不到订阅状态控制（原测试漏了这一步）。
+	req.Header.Set("User-Agent", "ClashX/1.0.0")
 	r.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
@@ -147,6 +150,7 @@ func TestLegacySubWildcardRouteParsesFormatAndToken(t *testing.T) {
 	r.GET("/api/v1/sub/*path", GetSubscription)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/sub/clash/old-token", nil)
+	req.Header.Set("User-Agent", "ClashX/1.0.0") // 同上：需过 UA 门禁
 	r.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {

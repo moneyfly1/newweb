@@ -218,12 +218,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onActivated, onUnmounted, onDeactivated } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { DownloadOutline, ChevronDownOutline, ChevronUpOutline, MailOutline, ChatbubblesOutline, SendOutline } from '@vicons/ionicons5'
 import request from '@/utils/request'
 import { getPublicConfig } from '@/api/common'
-import { resolvePanDownloadUrl } from '@/utils/githubDownload'
 import { useAppStore } from '@/stores/app'
+import { useScrollSpy } from '@/composables/useScrollSpy'
+import { useClientDownloads } from '@/composables/useClientDownloads'
 
 const appStore = useAppStore()
 /* ---------------- 知识库（后端可编辑的教程）---------------- */
@@ -292,53 +293,11 @@ const pageSections = [
   { id: 'sec-contact', label: '联系我们' },
 ]
 
-const activeSection = ref(pageSections[0].id)
-
-function jumpTo(id: string) {
-  activeSection.value = id
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-let scrollBound = false
-let spyRaf = 0
-
-function updateActiveSection() {
-  spyRaf = 0
-  if (!appStore.isMobile) return
-  // 当前板块 = 吸顶顶栏 + 导航条（52 + 58 ≈ 110px）下方那一屏里最靠上的卡片
-  let current = pageSections[0].id
-  for (const s of pageSections) {
-    const el = document.getElementById(s.id)
-    if (el && el.getBoundingClientRect().top <= 130) current = s.id
-  }
-  // 滚到底时高亮最后一个板块（末节通常滚不到顶部，否则选中态会停在上一节）
-  if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4) {
-    current = pageSections[pageSections.length - 1].id
-  }
-  activeSection.value = current
-}
-
-function onPageScroll() {
-  if (!spyRaf) spyRaf = requestAnimationFrame(updateActiveSection)
-}
-
-// keep-alive 缓存的页面在重新激活时重新绑定滚动监听
-function bindScroll() {
-  if (scrollBound) return
-  scrollBound = true
-  window.addEventListener('scroll', onPageScroll, { passive: true })
-  updateActiveSection()
-}
-
-function unbindScroll() {
-  if (!scrollBound) return
-  scrollBound = false
-  window.removeEventListener('scroll', onPageScroll)
-  if (spyRaf) {
-    cancelAnimationFrame(spyRaf)
-    spyRaf = 0
-  }
-}
+// 点一下平滑跳到对应板块 + 滚动时高亮当前板块：逻辑已抽到 composables/useScrollSpy.ts
+// （与法律条款页共用；rAF 节流、KeepAlive 绑定/解绑、滚到底高亮末节都在里面）
+const { activeSection, jumpTo } = useScrollSpy({
+  ids: () => pageSections.map(s => s.id),
+})
 
 interface SupportItem {
   key: string
@@ -509,103 +468,9 @@ const tutorials: Tutorial[] = [
   },
 ]
 
-interface ClientItem {
-  key: string
-  name: string
-  icon: string
-  desc: string
-  clientKey?: string
-  armKey?: string
-  chip?: string
-  /** 自研客户端：用户端会打上「自研推荐」标签并高亮显示 */
-  self?: boolean
-}
-
-const allClients: Record<'windows' | 'android' | 'macos' | 'ios', ClientItem[]> = {
-  windows: [
-    { key: 'client_mclash_windows_url', name: 'Mclash', icon: '🚀', self: true, desc: '官方自研客户端，方便好用，登录即自动同步订阅' },
-    { key: 'client_clash_windows_url', name: 'Clash for Windows', icon: '🔵', desc: 'Clash 内核，支持多种协议' },
-    { key: 'client_v2rayn_url', name: 'V2rayN', clientKey: 'v2rayN', icon: '🟢', desc: 'V2Ray 图形化客户端' },
-    { key: 'client_clashparty_windows_url', name: 'Clash Party', clientKey: 'clash-party', icon: '🟣', desc: 'Clash Party GUI 客户端' },
-    { key: 'client_clashverge_windows_url', name: 'Clash Verge', clientKey: 'clash-verge', icon: '🟣', desc: 'Clash Verge GUI 客户端' },
-    { key: 'client_hiddify_windows_url', name: 'Hiddify', clientKey: 'hiddify-app', icon: '🟠', desc: '多协议代理客户端' },
-    { key: 'client_flclash_windows_url', name: 'FlClash', clientKey: 'FlClash', icon: '⚡', desc: 'Flutter 跨平台 Clash 客户端' },
-  ],
-  android: [
-    { key: 'client_mclash_android_url', name: 'Mclash', icon: '🚀', self: true, desc: '官方自研客户端，方便好用，登录即自动同步订阅' },
-    { key: 'client_clash_android_url', name: 'Clash Meta', clientKey: 'clash-meta', icon: '🔵', desc: 'Android Clash 客户端' },
-    { key: 'client_v2rayng_url', name: 'V2rayNG', clientKey: 'v2rayNG', icon: '🟢', desc: 'Android V2Ray 客户端' },
-    { key: 'client_hiddify_android_url', name: 'Hiddify', clientKey: 'hiddify-app', icon: '🟠', desc: 'Android 多协议客户端' },
-    { key: 'client_flclash_android_url', name: 'FlClash', clientKey: 'FlClash', icon: '⚡', desc: 'Android FlClash 客户端' },
-  ],
-  macos: [
-    { key: 'client_mclash_macos_url', armKey: 'client_mclash_macos_arm_url', name: 'Mclash', icon: '🚀', self: true, desc: '官方自研客户端，方便好用，登录即自动同步订阅' },
-    { key: 'client_flclash_macos_url', armKey: 'client_flclash_macos_arm_url', name: 'FlClash', clientKey: 'FlClash', icon: '⚡', desc: 'macOS Clash 客户端' },
-    { key: 'client_clashparty_macos_url', armKey: 'client_clashparty_macos_arm_url', name: 'Clash Party', clientKey: 'clash-party', icon: '🟣', desc: 'macOS Clash Party 客户端' },
-    { key: 'client_clashverge_macos_url', armKey: 'client_clashverge_macos_arm_url', name: 'Clash Verge', clientKey: 'clash-verge', icon: '🟣', desc: 'macOS Clash Verge 客户端' },
-    { key: 'client_v2rayn_macos_url', armKey: 'client_v2rayn_macos_arm_url', name: 'V2rayN', clientKey: 'v2rayN', icon: '🟢', desc: 'macOS V2Ray 客户端' },
-    { key: 'client_hiddify_macos_url', armKey: 'client_hiddify_macos_arm_url', name: 'Hiddify', clientKey: 'hiddify-app', icon: '🟠', desc: 'macOS 多协议客户端' },
-  ],
-  ios: [
-    { key: 'client_shadowrocket_url', name: 'Shadowrocket', icon: '🚀', desc: '需外区 Apple ID 购买' },
-    { key: 'client_stash_url', name: 'Stash', icon: '🟡', desc: '基于规则的代理客户端' },
-  ],
-}
-
-// 显示规则：配置了 URL 或配置了 clientKey（GitHub 自动解析）的客户端都显示；
-// macOS 配置了 armKey 的拆分为 Intel / Apple 芯片两个下载选项。
-const filterClients = (list: typeof allClients.windows) => {
-  const out: any[] = []
-  list.forEach((c: any) => {
-    const url = config.value[c.key] || ''
-    const armUrl = c.armKey ? (config.value[c.armKey] || '') : ''
-    const showIntel = url || c.clientKey
-    const showArm = c.armKey && (armUrl || c.clientKey)
-    if (showIntel) {
-      out.push({
-        ...c, url,
-        auto: !url || String(url).startsWith('pan://'),
-        chip: c.armKey ? 'Intel' : '',
-        forcedArch: c.armKey ? 'intel' : null,
-      })
-    }
-    if (showArm) {
-      out.push({
-        ...c, key: c.armKey, url: armUrl,
-        auto: !armUrl || String(armUrl).startsWith('pan://'),
-        chip: 'Apple 芯片',
-        forcedArch: 'apple',
-      })
-    }
-  })
-  return out
-}
-
-const windowsClients = computed(() => filterClients(allClients.windows))
-const androidClients = computed(() => filterClients(allClients.android))
-const macClients = computed(() => filterClients(allClients.macos))
-const iosClients = computed(() => filterClients(allClients.ios))
-const hasAnyClient = computed(() =>
-  Object.values(allClients).flat().some(c => config.value[c.key] || (c as any).clientKey)
-)
-
-// 自动客户端点击：动态解析 GitHub 最新版直链
-const downloadingKey = ref('')
-async function handleClientClick(c: any) {
-  if (downloadingKey.value) return
-  // 无配置或 pan:// 标记：交给后端 /download/gh 解析（VPS 查 GitHub 最新版 + 加速镜像）
-  const needAuto = !c.url || String(c.url).startsWith('pan://')
-  if (needAuto) {
-    downloadingKey.value = c.key
-    try {
-      window.open(`/api/v1/download/gh?key=${encodeURIComponent(c.key)}`, '_blank')
-    } finally {
-      downloadingKey.value = ''
-    }
-    return
-  }
-  if (c.url) window.open(resolvePanDownloadUrl(c.url), '_blank')
-}
+// 客户端下载数据/交互统一在 composables/useClientDownloads.ts（与仪表盘共用同一实现）
+const { windowsClients, androidClients, macClients, iosClients, hasAnyClient, handleClientClick, downloadingKey } =
+  useClientDownloads(config)
 onMounted(async () => {
   loadingConfig.value = true
   try {
@@ -616,10 +481,6 @@ onMounted(async () => {
 })
 
 onMounted(loadKnowledge)
-onMounted(bindScroll)
-onActivated(bindScroll)
-onDeactivated(unbindScroll)
-onUnmounted(unbindScroll)
 </script>
 
 <style scoped>

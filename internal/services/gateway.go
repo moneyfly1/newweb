@@ -28,25 +28,6 @@ type PaymentGateway interface {
 	ValidateConfig() error
 }
 
-// BasePaymentConfig 基础支付配置
-type BasePaymentConfig struct {
-	Enabled      bool
-	IsProduction bool
-}
-
-// ValidatePaymentConfig 验证支付配置是否完整
-func ValidatePaymentConfig(configs map[string]string, requiredKeys []string) error {
-	for _, key := range requiredKeys {
-		if configs[key] == "" {
-			return ErrPaymentNotConfigured
-		}
-	}
-	return nil
-}
-
-// ErrPaymentNotConfigured 支付未配置错误
-var ErrPaymentNotConfigured = &PaymentError{Code: "NOT_CONFIGURED", Message: "支付方式未配置"}
-
 // PaymentError 支付错误
 type PaymentError struct {
 	Code    string

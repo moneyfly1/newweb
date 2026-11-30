@@ -110,15 +110,7 @@
       @update:page-size="handlePageSizeChange"
     />
     <!-- 全选 / 批量操作（公共组件：桌面是工具条，手机固定在底部标签栏上方） -->
-    <BatchSelectBar
-      :total="selection.total.value"
-      :selected-count="selection.count.value"
-      :all-selected="selection.allSelected.value"
-      :indeterminate="selection.indeterminate.value"
-      label="个节点"
-      @toggle-all="selection.toggleAll"
-      @clear="selection.clear"
-    >
+    <BatchSelectBar :selection="selection" label="个节点">
       <n-button size="small" type="primary" :disabled="!onlineSelectedCount" :loading="batchTesting" @click="handleBatchTest">
         批量测速
       </n-button>

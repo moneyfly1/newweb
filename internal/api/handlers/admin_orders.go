@@ -4,7 +4,6 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -284,9 +283,8 @@ func AdminListOrders(c *gin.Context) {
 }
 
 func AdminGetOrder(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订单ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订单ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -376,9 +374,8 @@ func stringValue(v *string) string {
 }
 
 func AdminRefundOrder(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订单ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订单ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -555,9 +552,8 @@ func AdminRefundOrder(c *gin.Context) {
 }
 
 func AdminCancelOrder(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订单ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订单ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -592,9 +588,8 @@ func AdminCancelOrder(c *gin.Context) {
 }
 
 func AdminMarkOrderPaid(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订单ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订单ID")
+	if !ok {
 		return
 	}
 
@@ -660,9 +655,8 @@ func AdminMarkOrderPaid(c *gin.Context) {
 }
 
 func AdminCompleteOrder(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订单ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订单ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -783,9 +777,8 @@ func AdminBatchOrderAction(c *gin.Context) {
 }
 
 func AdminDeleteOrder(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订单ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订单ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()

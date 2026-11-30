@@ -1,5 +1,5 @@
 /* Global mobile responsive styles */
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   :root {
     /* 页面左右留白统一由 mobile-app-ui.css 给（10px），这里置 0 避免叠加成 24px 白边 */
     --admin-mobile-gutter: 0px;
@@ -53,10 +53,6 @@
   .admin-page-shell .page-card,
   .admin-page-shell .n-card {
     border-radius: var(--admin-mobile-radius) !important;
-  }
-
-  .admin-page-shell .n-card > .n-card__content {
-    padding: 12px !important;
   }
 
   /* Cards */
@@ -188,13 +184,6 @@
     justify-content: center !important;
   }
 
-  .admin-page-shell .mobile-card-list {
-    display: grid !important;
-    gap: 10px !important;
-    padding: 0 !important;
-    margin: 0 !important;
-  }
-
   .admin-page-shell .mobile-card {
     margin: 0 !important;
     padding: 0 !important;
@@ -245,58 +234,6 @@
     font-size: 13px !important;
   }
 
-  .admin-page-shell .mobile-card .card-row::after {
-    display: none !important;
-  }
-
-  .admin-page-shell .mobile-card .card-row:last-child {
-    border-bottom: 0 !important;
-  }
-
-  .admin-page-shell .mobile-card .card-label,
-  .admin-page-shell .mobile-card .card-row > span:first-child,
-  .admin-page-shell .mobile-card .card-row .label {
-    min-width: 0 !important;
-    padding: 0 !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    text-align: left !important;
-    color: var(--text-color-secondary, #64748b) !important;
-    font-size: 13px !important;
-    font-weight: 500 !important;
-    line-height: 1.5;
-  }
-
-  .admin-page-shell .mobile-card .card-value,
-  .admin-page-shell .mobile-card .card-row > span:last-child,
-  .admin-page-shell .mobile-card .card-row .value {
-    min-width: 0 !important;
-    max-width: none !important;
-    padding: 0 !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    text-align: right !important;
-    word-break: break-word;
-    color: var(--text-color, #0f172a) !important;
-    font-size: 13px !important;
-    font-weight: 500 !important;
-    line-height: 1.5;
-  }
-
-  .admin-page-shell .mobile-card .card-actions {
-    display: grid !important;
-    grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
-    gap: 8px !important;
-    margin: 0 !important;
-    padding: 10px 12px 12px !important;
-    border-top: 1px solid var(--border-color, #e2e8f0) !important;
-    background: transparent !important;
-  }
-
   .admin-page-shell .mobile-card .card-actions .n-button {
     width: 100%;
     min-width: 0;
@@ -331,3 +268,22 @@
     overflow-x: auto;
   }
 }
+
+/* ------------------------------------------------------------
+   后台列表统一分页（ListPagination 组件根类 .list-pagination）
+   ------------------------------------------------------------
+   原来 abnormal-users / invites / logs / redeem 四页各自在 scoped 样式里写了一份：
+   桌面右对齐 + margin-top:16px，手机居中；另外 10 个页面靠 inline style 重复同一组值。
+   统一到全局后：页面不再写 style="margin-top:16px; justify-content:flex-end"，
+   手机端（含触屏横屏）自动居中，与其它后台列表一致。 */
+.list-pagination {
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+  .list-pagination {
+    justify-content: center;
+  }
+}
+

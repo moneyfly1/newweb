@@ -37,8 +37,7 @@ func AdminCreateRedeemCodes(c *gin.Context) {
 		PackageID *uint   `json:"package_id"`
 		Quantity  int     `json:"quantity"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	// 防御：套餐兑换码必须携带 package_id（前端旧版/直接调 API 可能遗漏，
@@ -177,9 +176,8 @@ func AdminRetryEmail(c *gin.Context) {
 }
 
 func AdminDeleteEmail(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的邮件ID")
+	id, ok := parseIDParamValue(c, "id", "无效的邮件ID")
+	if !ok {
 		return
 	}
 	if err := database.GetDB().Delete(&models.EmailQueue{}, id).Error; err != nil {
@@ -233,8 +231,7 @@ func AdminGetSettings(c *gin.Context) {
 
 func AdminUpdateSettings(c *gin.Context) {
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	db := database.GetDB()
@@ -295,10 +292,7 @@ func validSettingKey(k string) bool {
 		}
 		return false
 	}
-	if strings.HasPrefix(k, "subscription_fetch_cache_") {
-		return false
-	}
-	return true
+	return !strings.HasPrefix(k, "subscription_fetch_cache_")
 }
 
 func AdminCleanOldLogs(c *gin.Context) {
@@ -429,8 +423,7 @@ func AdminSendTestEmail(c *gin.Context) {
 	var req struct {
 		Email string `json:"email" binding:"required,email"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	subject, body := services.RenderEmail("test", map[string]string{})
@@ -482,8 +475,7 @@ func AdminGetProtocolFilter(c *gin.Context) {
 
 func AdminUpdateProtocolFilter(c *gin.Context) {
 	var req map[string][]string
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	db := database.GetDB()

@@ -685,23 +685,3 @@ func (m *UploadStatusManager) UpdateError(taskID string, err error) {
 		s.FinishTime = time.Now()
 	}
 }
-
-// CleanOldStatuses 清理超过1小时的状态记录
-func (m *UploadStatusManager) CleanOldStatuses() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	now := time.Now()
-	for taskID, status := range m.statuses {
-		if status.FinishTime.IsZero() {
-			// 未完成的任务，如果超过2小时也清理
-			if now.Sub(status.StartTime) > 2*time.Hour {
-				delete(m.statuses, taskID)
-			}
-		} else {
-			// 已完成的任务，超过1小时清理
-			if now.Sub(status.FinishTime) > time.Hour {
-				delete(m.statuses, taskID)
-			}
-		}
-	}
-}

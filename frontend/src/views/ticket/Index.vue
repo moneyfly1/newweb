@@ -334,27 +334,6 @@ onMounted(() => {
 
 <style scoped>
 
-.pull-indicator {
-  position: fixed;
-  top: 0;
-  left: 50%;
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 96px;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: var(--bg-color, #fff);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-  font-size: 12px;
-  color: var(--text-color-secondary, #666);
-  transition: transform 0.15s ease;
-}
-.fade-enter-active, .fade-leave-active { transition: opacity 0.2s; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
 .ticket-container {
   padding: 20px;
 }

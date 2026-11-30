@@ -11,15 +11,7 @@
       </template>
 
       <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机端自动变成固定在底部的操作栏） -->
-      <BatchSelectBar
-        :total="selection.total.value"
-        :selected-count="selection.count.value"
-        :all-selected="selection.allSelected.value"
-        :indeterminate="selection.indeterminate.value"
-        label="台设备"
-        @toggle-all="selection.toggleAll"
-        @clear="selection.clear"
-      >
+      <BatchSelectBar :selection="selection" label="台设备">
         <n-button size="small" type="error" :disabled="!selection.count.value" @click="handleBatchDelete">
           批量删除
         </n-button>

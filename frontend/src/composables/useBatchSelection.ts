@@ -27,7 +27,7 @@
  */
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 
-export interface BatchSelectionOptions<T> {
+interface BatchSelectionOptions<T> {
   /** 取唯一标识，默认取 row.id */
   getId?: (row: T) => string | number
   /** 该行是否可被选中，默认全部可选 */

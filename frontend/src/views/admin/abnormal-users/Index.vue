@@ -35,16 +35,7 @@
       <n-space vertical :size="16">
 
         <!-- 全选 / 批量操作：公共组件（桌面在表格上方，手机固定在底部标签栏上方） -->
-        <BatchSelectBar
-          :total="selection.total.value"
-          :selected-count="selection.count.value"
-          :all-selected="selection.allSelected.value"
-          :indeterminate="selection.indeterminate.value"
-          :disabled="loading"
-          label="个异常用户"
-          @toggle-all="selection.toggleAll"
-          @clear="selection.clear"
-        >
+        <BatchSelectBar :selection="selection" :disabled="loading" label="个异常用户">
           <n-button size="small" type="success" :disabled="!selection.count.value" @click="handleBatchEnable">批量解封</n-button>
           <n-button size="small" type="error" :disabled="!selection.count.value" @click="handleBatchDisable">批量封禁</n-button>
         </BatchSelectBar>
@@ -110,9 +101,8 @@
           当前没有检测到异常用户
         </n-alert>
 
-        <n-pagination
+        <list-pagination
           v-if="pagination.itemCount > pagination.pageSize"
-          class="list-pagination"
           v-model:page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :item-count="pagination.itemCount"
@@ -127,9 +117,11 @@
 </template>
 
 <script setup>
-import { ref, h, computed, onActivated, onMounted } from 'vue'
+import { ref, h, computed } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { NButton, NTag, NSpace, NIcon, useMessage, useDialog } from 'naive-ui'
-import { SearchOutline, RefreshOutline, PersonOutline } from '@vicons/ionicons5'
+import { RefreshOutline, PersonOutline } from '@vicons/ionicons5'
 import { useRouter } from 'vue-router'
 import { getAbnormalUsers, batchUserAction } from '@/api/admin'
 import { useTable } from '@/composables/useTable'
@@ -301,14 +293,8 @@ const handleBatchDisable = () => {
   })
 }
 
-onMounted(() => {
-  loadData()
-})
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  loadData()
-})
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(loadData)
 </script>
 
 <style scoped>
@@ -316,8 +302,6 @@ onActivated(() => {
   font-weight: 600;
 }
 
-/* 分页：桌面靠右，手机居中 */
-.list-pagination { margin-top: 16px; justify-content: flex-end; }
 
 /* 手机端工具条：筛选下拉自适应 + 检测按钮 */
 /* 卡片内容区在手机端无左右内边距，工具条不再用全局的 -12px 出血，避免越过卡片边界 */
@@ -330,8 +314,4 @@ onActivated(() => {
 
 /* 可选中卡片：左侧给复选框留位（全局样式已做，这里兜底，防止被其他层叠规则盖掉） */
 .mobile-card.is-selectable { padding-left: 44px !important; }
-@media (max-width: 767px) {
-  /* 左右留白由全局统一给（mobile-app-ui.css + admin-mobile.css），页面不再自带内边距 */
-  .list-pagination { justify-content: center; }
-}
 </style>

@@ -20,10 +20,10 @@ func testNode(name, typ, config string) models.Node {
 }
 
 func sampleSubscriptionFormatNodes() []models.Node {
-	ss := "ss://YWVzLTEyOC1nY206c2VjcmV0@某站点:8388#SS%20Node"
-	trojan := "trojan://trojan-pass@某站点:443?sni=某站点&type=ws&host=某站点&path=%2Ftrojan#Trojan%20Node"
+	ss := "ss://YWVzLTEyOC1nY206c2VjcmV0@node.example.com:8388#SS%20Node"
+	trojan := "trojan://trojan-pass@node.example.com:443?sni=node.example.com&type=ws&host=node.example.com&path=%2Ftrojan#Trojan%20Node"
 	vmess := "vmess://eyJ2IjoiMiIsInBzIjoiVk1lc3MgV1MiLCJhZGQiOiJ2bWVzcy5leGFtcGxlLmNvbSIsInBvcnQiOiI0NDMiLCJpZCI6IjExMTExMTExLTExMTEtMTExMS0xMTExLTExMTExMTExMTExMSIsImFpZCI6IjAiLCJzY3kiOiJhdXRvIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiJjZG4uZXhhbXBsZS5jb20iLCJwYXRoIjoiL3ZtZXNzIiwidGxzIjoidGxzIiwic25pIjoidm1lc3MuZXhhbXBsZS5jb20ifQ=="
-	vless := "vless://22222222-2222-2222-2222-222222222222@某站点:443?encryption=none&security=tls&sni=某站点&type=ws&host=某站点&path=%2Fvless&flow=xtls-rprx-vision#VLESS%20WS"
+	vless := "vless://22222222-2222-2222-2222-222222222222@node.example.com:443?encryption=none&security=tls&sni=node.example.com&type=ws&host=node.example.com&path=%2Fvless&flow=xtls-rprx-vision#VLESS%20WS"
 	info := "ss://YWVzLTEyOC1nY206aW5mbw==@baidu.com:1234#Info"
 
 	return []models.Node{
@@ -52,9 +52,9 @@ func TestGenerateSurgeConfigSkipsUnsupportedAndInfoNodes(t *testing.T) {
 	out := GenerateSurgeConfig(sampleSubscriptionFormatNodes(), "CBoard")
 	for _, want := range []string{
 		"[Proxy]",
-		"SS 节点 香港 = ss, 某站点, 8388, encrypt-method=aes-128-gcm, password=secret",
-		"Trojan 节点 = trojan, 某站点, 443, password=trojan-pass, sni=某站点, ws=true, ws-path=/trojan, ws-headers=Host:某站点",
-		"VMess WS = vmess, 某站点, 443, username=11111111-1111-1111-1111-111111111111, encrypt-method=chacha20-ietf-poly1305, sni=某站点, ws=true, ws-path=/vmess, ws-headers=Host:某站点",
+		"SS 节点 香港 = ss, node.example.com, 8388, encrypt-method=aes-128-gcm, password=secret",
+		"Trojan 节点 = trojan, node.example.com, 443, password=trojan-pass, sni=node.example.com, ws=true, ws-path=/trojan, ws-headers=Host:node.example.com",
+		"VMess WS = vmess, vmess.example.com, 443, username=11111111-1111-1111-1111-111111111111, encrypt-method=chacha20-ietf-poly1305, sni=vmess.example.com, ws=true, ws-path=/vmess, ws-headers=Host:cdn.example.com",
 		"[Proxy Group]",
 		"Proxy = select, AutoTest, DIRECT, SS 节点 香港, Trojan 节点, VMess WS",
 	} {
@@ -71,10 +71,10 @@ func TestGenerateQuantumultXConfigHasValidServerSection(t *testing.T) {
 	out := GenerateQuantumultXConfig(sampleSubscriptionFormatNodes())
 	for _, want := range []string{
 		"[server_local]",
-		"shadowsocks=某站点:8388, method=aes-128-gcm, password=secret, tag=SS 节点 香港",
-		"trojan=某站点:443, password=trojan-pass, over-tls=true",
-		"vmess=某站点:443",
-		"vless=某站点:443",
+		"shadowsocks=node.example.com:8388, method=aes-128-gcm, password=secret, tag=SS 节点 香港",
+		"trojan=node.example.com:443, password=trojan-pass, over-tls=true",
+		"vmess=vmess.example.com:443",
+		"vless=node.example.com:443",
 		"[filter_local]",
 		"FINAL,Proxy",
 	} {
@@ -91,10 +91,10 @@ func TestGenerateLoonConfigHasValidProxySection(t *testing.T) {
 	out := GenerateLoonConfig(sampleSubscriptionFormatNodes(), "CBoard")
 	for _, want := range []string{
 		"[Proxy]",
-		"SS 节点 香港 = Shadowsocks,某站点,8388,aes-128-gcm,secret",
-		"Trojan 节点 = Trojan,某站点,443,trojan-pass,over-tls=true,tls-name=某站点",
-		"VMess WS = VMESS,某站点,443,auto,11111111-1111-1111-1111-111111111111,over-tls=true,tls-name=某站点,transport=ws,path=/vmess,host=某站点",
-		"VLESS WS = VLESS,某站点,443,22222222-2222-2222-2222-222222222222,over-tls=true,tls-name=某站点",
+		"SS 节点 香港 = Shadowsocks,node.example.com,8388,aes-128-gcm,secret",
+		"Trojan 节点 = Trojan,node.example.com,443,trojan-pass,over-tls=true,tls-name=node.example.com",
+		"VMess WS = VMESS,vmess.example.com,443,auto,11111111-1111-1111-1111-111111111111,over-tls=true,tls-name=vmess.example.com,transport=ws,path=/vmess,host=cdn.example.com",
+		"VLESS WS = VLESS,node.example.com,443,22222222-2222-2222-2222-222222222222,over-tls=true,tls-name=node.example.com",
 		"[Rule]",
 		"FINAL,Proxy",
 	} {

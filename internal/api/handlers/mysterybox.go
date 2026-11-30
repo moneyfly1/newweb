@@ -351,6 +351,31 @@ func OpenMysteryBox(c *gin.Context) {
 		if result.RowsAffected == 0 {
 			return fmt.Errorf("余额不足")
 		}
+		// 次数限制在事务内、取得写锁后复查：外部预检查只用于快速失败，
+		// 并发开箱时若只靠外部检查会同时通过（review/01 P3）。
+		if pool.MaxOpensPerDay != nil {
+			today := now.Format(utils.LayoutDate)
+			var dayCount int64
+			if err := tx.Model(&models.MysteryBoxRecord{}).
+				Where("user_id = ? AND pool_id = ? AND DATE(created_at) = ?", userID, pool.ID, today).
+				Count(&dayCount).Error; err != nil {
+				return err
+			}
+			if int(dayCount) >= *pool.MaxOpensPerDay {
+				return fmt.Errorf("今日开启次数已达上限")
+			}
+		}
+		if pool.MaxOpensTotal != nil {
+			var totalCount int64
+			if err := tx.Model(&models.MysteryBoxRecord{}).
+				Where("user_id = ? AND pool_id = ?", userID, pool.ID).
+				Count(&totalCount).Error; err != nil {
+				return err
+			}
+			if int(totalCount) >= *pool.MaxOpensTotal {
+				return fmt.Errorf("开启次数已达上限")
+			}
+		}
 		deductDesc := fmt.Sprintf("开启盲盒「%s」", pool.Name)
 		if err := tx.Create(&models.BalanceLog{
 			UserID: userID, ChangeType: "mystery_box", Amount: -pool.Price,
@@ -436,6 +461,10 @@ func OpenMysteryBox(c *gin.Context) {
 			utils.BadRequest(c, "余额不足，无法开启盲盒")
 		case "奖品库存不足":
 			utils.BadRequest(c, "奖品库存不足，请稍后再试")
+		case "今日开启次数已达上限":
+			utils.BadRequest(c, "今日开启次数已达上限")
+		case "开启次数已达上限":
+			utils.BadRequest(c, "开启次数已达上限")
 		default:
 			utils.InternalError(c, "开启盲盒失败")
 		}

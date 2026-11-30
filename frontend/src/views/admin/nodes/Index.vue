@@ -80,15 +80,7 @@
     </div>
 
     <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机固定在底部标签栏上方） -->
-    <BatchSelectBar
-      :total="selection.total.value"
-      :selected-count="selection.count.value"
-      :all-selected="selection.allSelected.value"
-      :indeterminate="selection.indeterminate.value"
-      label="个节点"
-      @toggle-all="selection.toggleAll"
-      @clear="selection.clear"
-    >
+    <BatchSelectBar :selection="selection" label="个节点">
       <n-button size="small" type="success" secondary :disabled="!selection.count.value" @click="handleBatchAction('enable')">批量启用</n-button>
       <n-button size="small" type="warning" secondary :disabled="!selection.count.value" @click="handleBatchAction('disable')">批量禁用</n-button>
       <n-button size="small" type="info" secondary :disabled="!selection.count.value" @click="handleBatchTest">批量测速</n-button>
@@ -182,25 +174,23 @@
       </template>
 
       <!-- Desktop Pagination -->
-      <n-pagination
+      <list-pagination
         v-if="!appStore.isMobile"
         v-model:page="pagination.page"
         v-model:page-size="pagination.pageSize"
         :page-count="Math.ceil(pagination.itemCount / pagination.pageSize)"
         :page-sizes="[10, 20, 50, 100]"
         show-size-picker
-        style="margin-top: 16px; justify-content: flex-end"
         @update:page="(p: number) => { pagination.page = p; fetchData() }"
         @update:page-size="(ps: number) => { pagination.pageSize = ps; pagination.page = 1; fetchData() }"
       />
 
       <!-- Mobile Pagination -->
-      <n-pagination
+      <list-pagination
         v-else
         v-model:page="pagination.page"
         :page-count="Math.ceil(pagination.itemCount / pagination.pageSize)"
         size="small"
-        style="margin-top: 16px; justify-content: flex-end"
         @update:page="(p: number) => { pagination.page = p; fetchData() }"
       />
     </n-card>
@@ -235,7 +225,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, h, onActivated, onMounted, onBeforeUnmount, computed } from 'vue'
+import { ref, reactive, h, onBeforeUnmount, computed } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { NButton, NTag, NSpace, NIcon, NSwitch, useMessage, useDialog, type DataTableColumns, type FormInst, type TagProps } from 'naive-ui'
 import {
   CloudDownloadOutline, LinkOutline, RefreshOutline,
@@ -586,7 +578,8 @@ const handleMobileAction = (key: string, row: any) => {
 
 // 节点状态由后端定时健康检查刷新（5分钟），前端页面停留时静默同步，避免手动刷新
 let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
-onMounted(() => {
+// 首屏：拉数据 + 订阅来源 + 启动 60s 静默刷新；KeepAlive 切回时立即静默刷新一次
+usePageLoad(() => {
   fetchData()
   // 加载节点更新配置中的订阅链接，作为「来源」筛选选项
   getConfigUpdateConfig().then((res: any) => {
@@ -600,12 +593,7 @@ onMounted(() => {
       fetchData()
     }
   }, 60000)
-})
-
-// KeepAlive 缓存激活时立即静默刷新一次（切回页面无需等 60s 定时器）
-onActivated(() => {
-  fetchData()
-})
+}, { refresh: () => { fetchData() } })
 
 onBeforeUnmount(() => {
   if (autoRefreshTimer) {

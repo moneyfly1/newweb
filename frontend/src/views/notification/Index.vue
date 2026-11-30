@@ -23,15 +23,7 @@
       <div v-if="notifications.length === 0" class="mobile-empty">暂无通知</div>
       <template v-else>
         <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机端自动变成固定在底部的操作栏） -->
-        <BatchSelectBar
-          :total="selection.total.value"
-          :selected-count="selection.count.value"
-          :all-selected="selection.allSelected.value"
-          :indeterminate="selection.indeterminate.value"
-          label="条通知"
-          @toggle-all="selection.toggleAll"
-          @clear="selection.clear"
-        >
+        <BatchSelectBar :selection="selection" label="条通知">
           <n-button size="small" :disabled="!unreadSelectedCount" @click="handleBatchMarkRead">
             批量已读
           </n-button>
@@ -217,27 +209,6 @@ onMounted(() => {
 .notification-page { padding: 8px 0 12px; position: relative; }
 
 /* 下拉刷新指示器 */
-.pull-indicator {
-  position: fixed;
-  top: 0;
-  left: 50%;
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 96px;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: var(--bg-color, #fff);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-  font-size: 12px;
-  color: var(--text-color-secondary, #666);
-  transition: transform 0.15s ease;
-}
-.fade-enter-active, .fade-leave-active { transition: opacity 0.2s; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
 
 /* 筛选条：桌面是普通一行，手机端被全局 .app-sticky-toolbar 变成吸顶工具栏 */
 .notif-header {

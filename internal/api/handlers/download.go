@@ -246,10 +246,7 @@ func probeHead(rawURL string) bool {
 		return false
 	}
 	ct := strings.ToLower(resp.Header.Get("content-type"))
-	if strings.Contains(ct, "text/html") {
-		return false
-	}
-	return true
+	return !strings.Contains(ct, "text/html")
 }
 
 func urlHost(rawURL string) string {
@@ -279,18 +276,23 @@ func ResolveDownload(c *gin.Context) {
 		return
 	}
 
-	candidates := buildDownloadCandidates(target, loadDownloadProxyPrefixes())
+	candidates := utils.BuildDownloadCandidates(target, loadDownloadProxyPrefixes())
+	targetHost := urlHost(target)
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 
 	resultCh := make(chan string, len(candidates))
 	for _, candidate := range candidates {
-		go func(u string) {
-			if isDownloadURLReachable(u) {
+		// 只有「直连目标主机」的候选才需要 SSRF 防护（镜像前缀是后台配置的代理域名）。
+		// safe 客户端在 Dial 阶段用已校验的 IP 建连，避免「校验时解析一次、请求时再解析」
+		// 的 DNS 重绑定（review/01-backend.md P2-4）。
+		safe := strings.EqualFold(urlHost(candidate), targetHost)
+		go func(u string, strict bool) {
+			if isDownloadURLReachable(u, strict) {
 				resultCh <- u
 			}
-		}(candidate)
+		}(candidate, safe)
 	}
 
 	select {
@@ -302,7 +304,24 @@ func ResolveDownload(c *gin.Context) {
 	c.Redirect(http.StatusFound, target) // 所有代理不可用时回退原始地址
 }
 
-// validateDownloadURL 校验下载目标 URL：协议白名单 + 解析后主机非内网/回环地址（防 SSRF）
+// isDisallowedDestinationIP 判断目标 IP 是否禁止服务端主动访问（防 SSRF）。
+//
+// 除回环/内网外，还必须拒绝 link-local（169.254.0.0/16，云元数据 169.254.169.254
+// 就在这里）、未指定地址（0.0.0.0/::）、组播与广播地址。
+func isDisallowedDestinationIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() ||
+		ip.IsMulticast() ||
+		ip.IsUnspecified()
+}
+
+// validateDownloadURL 校验下载目标 URL：协议白名单 + 解析后主机均为公网地址（防 SSRF）
 func validateDownloadURL(rawURL string) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
@@ -315,55 +334,79 @@ func validateDownloadURL(rawURL string) error {
 	if hostname == "" {
 		return fmt.Errorf("URL缺少主机名")
 	}
-	if hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1" {
+	lowerHost := strings.ToLower(strings.TrimSuffix(hostname, "."))
+	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") {
 		return fmt.Errorf("禁止访问本地地址")
 	}
 	ips, err := net.LookupIP(hostname)
-	if err == nil {
-		for _, ip := range ips {
-			if ip.IsLoopback() || ip.IsPrivate() {
-				return fmt.Errorf("禁止访问内网地址: %s", ip.String())
-			}
+	if err != nil {
+		return fmt.Errorf("域名解析失败: %w", err)
+	}
+	if len(ips) == 0 {
+		return fmt.Errorf("域名无解析结果")
+	}
+	for _, ip := range ips {
+		if isDisallowedDestinationIP(ip) {
+			return fmt.Errorf("禁止访问内网/本地地址: %s", ip.String())
 		}
 	}
 	return nil
 }
 
-func buildDownloadCandidates(target string, prefixes []string) []string {
-	out := make([]string, 0, len(prefixes))
-	seen := make(map[string]struct{})
-	for _, p := range prefixes {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		var candidate string
-		switch {
-		case p == "{url}" || strings.EqualFold(p, "direct"):
-			candidate = target
-		case strings.Contains(p, "{url}"):
-			candidate = strings.ReplaceAll(p, "{url}", target)
-		default:
-			candidate = strings.TrimRight(p, "/") + "/" + target
-		}
-		if _, ok := seen[candidate]; ok {
-			continue
-		}
-		seen[candidate] = struct{}{}
-		out = append(out, candidate)
+// newSSRFSafeHTTPClient 返回一个在 Dial 阶段校验目标 IP 的 HTTP 客户端：
+//   - 解析出的 IP 若为内网/回环/link-local 等，直接拒绝建连；
+//   - 用校验通过的 IP 直接 Dial（而不是再让系统解析一次域名），杜绝 DNS 重绑定；
+//   - 不跟随重定向（避免 302 到内网）。
+func newSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: timeout}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			var lastErr error
+			for _, ipAddr := range ips {
+				if isDisallowedDestinationIP(ipAddr.IP) {
+					lastErr = fmt.Errorf("禁止访问内网/本地地址: %s", ipAddr.IP.String())
+					continue
+				}
+				conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+				if derr == nil {
+					return conn, nil
+				}
+				lastErr = derr
+			}
+			if lastErr == nil {
+				lastErr = fmt.Errorf("目标域名无可用地址: %s", host)
+			}
+			return nil, lastErr
+		},
 	}
-	if _, ok := seen[target]; !ok {
-		out = append(out, target)
-	}
-	return out
-}
-
-func isDownloadURLReachable(u string) bool {
-	client := &http.Client{
-		Timeout: 2500 * time.Millisecond,
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
+	}
+}
+
+func isDownloadURLReachable(u string, ssrfSafe bool) bool {
+	var client *http.Client
+	if ssrfSafe {
+		client = newSSRFSafeHTTPClient(2500 * time.Millisecond)
+	} else {
+		client = &http.Client{
+			Timeout: 2500 * time.Millisecond,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 	req, err := http.NewRequest(http.MethodHead, u, nil)
 	if err != nil {

@@ -137,9 +137,8 @@ func ChangePassword(c *gin.Context) {
 		utils.BadRequest(c, err.Error())
 		return
 	}
-	hashed, err := utils.HashPassword(req.NewPassword)
-	if err != nil {
-		utils.InternalError(c, "密码加密失败")
+	hashed, ok := hashPasswordOrAbort(c, req.NewPassword)
+	if !ok {
 		return
 	}
 	if err := database.GetDB().Model(user).Update("password", hashed).Error; err != nil {
@@ -386,13 +385,12 @@ func GetSubscriptionResets(c *gin.Context) {
 
 func GetUserDevices(c *gin.Context) {
 	userID := c.MustGet("user_id").(uint)
-	var sub models.Subscription
-	if err := database.GetDB().Where("user_id = ?", userID).First(&sub).Error; err != nil {
+	// 无订阅与有订阅但零设备时的输出保持原样（无订阅返回空数组、零设备返回 null）
+	devices, hasSub := currentUserDevices(userID)
+	if !hasSub {
 		utils.Success(c, []interface{}{})
 		return
 	}
-	var devices []models.Device
-	database.GetDB().Where("subscription_id = ? AND is_active = ?", sub.ID, true).Limit(100).Find(&devices)
 	utils.Success(c, devices)
 }
 

@@ -167,7 +167,7 @@ select:-webkit-autofill {
 /* ------------------------------------------------------------
    3. App 通用骨架（仅在手机端生效）
    ------------------------------------------------------------ */
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   /* ---------- 手机端横向留白：只用「一处」8px ----------
      原来是三层叠加：布局内容区 12px + 滚动容器 12px + 页面根容器 12px
      = 每侧 36px（393px 屏上白白浪费 18% 宽度，页面看起来缩在中间）。
@@ -518,7 +518,7 @@ select:-webkit-autofill {
 }
 
 /* 手机端：变成固定在底部的操作栏（App 里选中内容后底部浮出的操作条） */
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   .batch-select-bar {
     position: fixed;
     left: 0;
@@ -586,7 +586,7 @@ select:-webkit-autofill {
    ------------------------------------------------------------
    常见溢出源：节点名/邮箱/订单号等长文本、表格单元格、卡片标题。
    统一策略：单行省略（ellipsis），多行用 -webkit-line-clamp。 */
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   /* 表格单元格：超长内容省略，不撑破布局 */
   .n-data-table .n-data-table-td,
   .n-data-table .n-data-table-th {
@@ -676,3 +676,97 @@ select:-webkit-autofill {
   border-color: #94a3b8 !important;
   border-color: color-mix(in srgb, #e2e8f0 60%, transparent) !important;
 }
+
+
+/* ------------------------------------------------------------
+   11. 宽表横向滚动容器（naive NTable 专用）
+   ------------------------------------------------------------
+   naive 的 NDataTable 有 scroll-x，且全站已有手机端兜底（admin-mobile.css）；
+   但语义化的 NTable 是 `width:100%; overflow:hidden`，窄屏会把 5~7 列压成窄条，
+   内容比容器宽时也没有可横向滚动的父级（后台「系统设置」域名体检 7 列、
+   备份 5 列、GitHub 文件 4 列，以及「登录限制」抽屉里 3 张 5 列表格就是这种）。
+   用法：<div class="table-scroll"><n-table ... /></div> */
+.table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+.table-scroll > .n-table {
+  /* 低于这个宽度时各列会挤成一行一个字，宁可横向滚动 */
+  min-width: 680px;
+}
+
+/* ------------------------------------------------------------
+   12. 长表单弹窗在手机上不超出可视高度
+   ------------------------------------------------------------
+   后台「编辑文章」「创建促销活动」「修改密码」等 n-modal preset="card" 表单
+   在 393×~660 视口下会被键盘/地址栏压住底部按钮。这里统一限制高度并允许
+   弹窗自身滚动；用 dvh 跟随移动端地址栏/键盘变化的可视高度，旧浏览器回落 vh。
+   只作用于手机断点与触屏横屏，桌面弹窗不受影响。 */
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+  .n-modal {
+    max-height: calc(100vh - 96px) !important;
+    max-height: calc(100dvh - 96px) !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* ------------------------------------------------------------
+   13. 触屏横屏（手机宽度 ≥768px，如 844×390）的布局修正
+   ------------------------------------------------------------
+   JS 侧 stores/app.ts 已把「coarse + 视口 ≤500px 高」判为移动布局；
+   这里补齐底部 tabbar 与顶栏高度。宽度断点（≤767px）在横屏不命中，
+   所以这组规则单独用 orientation 媒体查询。 */
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  .mobile-admin-content,
+  .user-mobile-content {
+    padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .mobile-header {
+    height: calc(44px + env(safe-area-inset-top, 0px)) !important;
+    padding-top: env(safe-area-inset-top, 0px) !important;
+  }
+  /* 横幅/提示条在矮视口下不再吃高度 */
+  .admin-return-banner {
+    padding: 4px 12px;
+    font-size: 12px;
+  }
+}
+
+
+/* ------------------------------------------------------------
+   14. 下拉刷新指示器（全站共用）
+   ------------------------------------------------------------
+   7 个页面（order / notification / dashboard / admin-Dashboard /
+   admin-coupons / admin-packages / ticket）此前各自复制了一份完全相同的
+   .pull-indicator + fade 过渡（每份 19+2 行），改一处容易漏另外六处。
+   这里抽成全局类，页面模板结构不变，只删除各自的 scoped 重复。
+   位置：固定在视口顶部，纵向位移由页面 @touchmove 计算的 translate 驱动。 */
+.pull-indicator {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 96px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--bg-color, #fff);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  font-size: 12px;
+  color: var(--text-color-secondary, #666);
+  transition: transform 0.15s ease;
+}
+
+/* 指示器进出场（模板里是 <transition name="fade">） */
+.fade-enter-active,
+.fade-leave-active { transition: opacity 0.2s; }
+.fade-enter-from,
+.fade-leave-to { opacity: 0; }

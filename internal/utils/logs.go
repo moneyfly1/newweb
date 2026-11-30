@@ -103,8 +103,7 @@ func CreateSubscriptionLog(subID, userID uint, actionType, actionBy string, acti
 }
 
 // CreateBalanceLogEntry records a balance change event.
-func CreateBalanceLogEntry(userID uint, changeType string, amount, balanceBefore, balanceAfter float64, relatedOrderID *uint, description string, c *gin.Context) {
-	db := database.GetDB()
+func buildBalanceLogEntry(userID uint, changeType string, amount, balanceBefore, balanceAfter float64, relatedOrderID *uint, description string, c *gin.Context) models.BalanceLog {
 	entry := models.BalanceLog{
 		UserID:        userID,
 		ChangeType:    changeType,
@@ -127,7 +126,21 @@ func CreateBalanceLogEntry(userID uint, changeType string, amount, balanceBefore
 		entry.Location = &location
 	}
 
-	createLogAsync(db, &entry, "balance log")
+	return entry
+}
+
+// CreateBalanceLogEntry records a balance change event asynchronously（适合没有事务的路径）.
+func CreateBalanceLogEntry(userID uint, changeType string, amount, balanceBefore, balanceAfter float64, relatedOrderID *uint, description string, c *gin.Context) {
+	entry := buildBalanceLogEntry(userID, changeType, amount, balanceBefore, balanceAfter, relatedOrderID, description, c)
+	createLogAsync(database.GetDB(), &entry, "balance log")
+}
+
+// CreateBalanceLogEntryTx 在调用方事务内同步写入余额流水。
+// 余额扣减/退款必须与流水同事务提交，否则进程崩溃会丢审计记录、余额与流水的
+// before/after 也可能对不上（review/01-backend P3：PlayOrder 余额流水异步写库在事务外）。
+func CreateBalanceLogEntryTx(tx *gorm.DB, userID uint, changeType string, amount, balanceBefore, balanceAfter float64, relatedOrderID *uint, description string, c *gin.Context) error {
+	entry := buildBalanceLogEntry(userID, changeType, amount, balanceBefore, balanceAfter, relatedOrderID, description, c)
+	return tx.Create(&entry).Error
 }
 
 // CreateBalanceLogSimple records a balance change without gin context (for background tasks).

@@ -98,8 +98,7 @@
                 </div>
               </div>
             </div>
-            <n-pagination
-              class="list-pagination"
+            <list-pagination
               v-model:page="auditPagination.page"
               v-model:page-size="auditPagination.pageSize"
               :item-count="auditPagination.itemCount"
@@ -163,8 +162,7 @@
                 </div>
               </div>
             </div>
-            <n-pagination
-              class="list-pagination"
+            <list-pagination
               v-model:page="loginPagination.page"
               v-model:page-size="loginPagination.pageSize"
               :item-count="loginPagination.itemCount"
@@ -226,8 +224,7 @@
                 </div>
               </div>
             </div>
-            <n-pagination
-              class="list-pagination"
+            <list-pagination
               v-model:page="registrationPagination.page"
               v-model:page-size="registrationPagination.pageSize"
               :item-count="registrationPagination.itemCount"
@@ -289,8 +286,7 @@
                 </div>
               </div>
             </div>
-            <n-pagination
-              class="list-pagination"
+            <list-pagination
               v-model:page="subscriptionPagination.page"
               v-model:page-size="subscriptionPagination.pageSize"
               :item-count="subscriptionPagination.itemCount"
@@ -354,8 +350,7 @@
                 </div>
               </div>
             </div>
-            <n-pagination
-              class="list-pagination"
+            <list-pagination
               v-model:page="balancePagination.page"
               v-model:page-size="balancePagination.pageSize"
               :item-count="balancePagination.itemCount"
@@ -418,8 +413,7 @@
                 </div>
               </div>
             </div>
-            <n-pagination
-              class="list-pagination"
+            <list-pagination
               v-model:page="commissionPagination.page"
               v-model:page-size="commissionPagination.pageSize"
               :item-count="commissionPagination.itemCount"
@@ -485,8 +479,7 @@
                 </div>
               </div>
             </div>
-            <n-pagination
-              class="list-pagination"
+            <list-pagination
               v-model:page="systemPagination.page"
               v-model:page-size="systemPagination.pageSize"
               :item-count="systemPagination.itemCount"
@@ -503,14 +496,16 @@
 </template>
 
 <script setup lang="tsx">
-import { ref, reactive, h, computed, onMounted } from 'vue'
+import { ref, h, computed, onMounted } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
 import { TrashOutline } from '@vicons/ionicons5'
 import request from '@/utils/request'
 import { clearLogs } from '@/api/admin'
-import { NCard, NTabs, NTabPane, NDataTable, NTag, NPagination, NSpace, NSelect, useMessage, type DataTableColumns } from 'naive-ui'
+import { NTag, useMessage, type DataTableColumns } from 'naive-ui'
 import { getAuditLogs, getLoginLogs, getRegistrationLogs, getSubscriptionLogs, getBalanceLogs, getCommissionLogs, getSystemLogs } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import { useBatchSelection, type BatchSelection } from '@/composables/useBatchSelection'
+import { useTable } from '@/composables/useTable'
 import BatchSelectBar from '@/components/BatchSelectBar.vue'
 import { copyToClipboard as clipboardCopy } from '@/utils/clipboard'
 import { translateLoginStatus, translateBalanceChangeType, translateCommissionType, parseDeviceInfo } from '@/utils/i18n'
@@ -577,34 +572,41 @@ async function doGlobalSearch() {
 
 const currentTab = ref('audit')
 
-// Sort states for each tab
-const auditSortState = ref({ sort: 'id', order: 'desc' })
-const loginSortState = ref({ sort: 'id', order: 'desc' })
-const registrationSortState = ref({ sort: 'id', order: 'desc' })
-const subscriptionSortState = ref({ sort: 'id', order: 'desc' })
-const balanceSortState = ref({ sort: 'id', order: 'desc' })
-const commissionSortState = ref({ sort: 'id', order: 'desc' })
-const systemSortState = ref({ sort: 'id', order: 'desc' })
+// ===== 7 个 Tab 的列表状态统一走 useTable（每 Tab 一个实例：分页/排序/加载态互相独立）=====
+// 兼容后端两种返回形状：{ data: { items, total } } 与 { data: [ ... ] }（旧代码两种都兜底过）。
+const asPage = (res: any) => {
+  const d = res?.data
+  if (Array.isArray(d)) return { data: { items: d, total: d.length } }
+  return { data: d || { items: [], total: 0 } }
+}
+// 每个实例要独立的 defaultSort 对象（useTable 会原地修改 sortState，共享同一对象会串排序）
+const makeTableOptions = () => ({
+  defaultPageSize: 10,
+  pageSizes: [10, 20, 50],
+  defaultSort: { sort: 'id', order: 'desc' as const },
+})
+
+const auditTable = useTable((p: any) => getAuditLogs(p).then(asPage), makeTableOptions())
+const loginTable = useTable((p: any) => getLoginLogs(p).then(asPage), makeTableOptions())
+const registrationTable = useTable((p: any) => getRegistrationLogs(p).then(asPage), makeTableOptions())
+const subscriptionTable = useTable((p: any) => getSubscriptionLogs(p).then(asPage), makeTableOptions())
+const balanceTable = useTable((p: any) => getBalanceLogs(p).then(asPage), makeTableOptions())
+const commissionTable = useTable((p: any) => getCommissionLogs(p).then(asPage), makeTableOptions())
+const systemTable = useTable((p: any) => getSystemLogs(p).then(asPage), {
+  ...makeTableOptions(),
+  // 系统日志的级别/模块筛选（与迁移前一致：作为请求参数叠加，不重置页码）
+  getParams: () => ({
+    level: systemLevelFilter.value || undefined,
+    module: systemModuleFilter.value || undefined,
+  }),
+})
 
 // Audit logs
-const auditLoading = ref(false)
-const auditData = ref<any[]>([])
-const auditPagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50],
-  onChange: (page: number) => {
-    auditPagination.page = page
-    loadAuditLogs()
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    auditPagination.pageSize = pageSize
-    auditPagination.page = 1
-    loadAuditLogs()
-  },
-})
+const auditLoading = auditTable.loading
+const auditData = auditTable.tableData
+const auditPagination = auditTable.pagination
+const loadAuditLogs = auditTable.loadData
+const handleAuditSorterChange = auditTable.handleSorterChange
 
 const auditColumns: DataTableColumns = [
   { type: 'selection' },
@@ -619,24 +621,11 @@ const auditColumns: DataTableColumns = [
 ]
 
 // Login logs
-const loginLoading = ref(false)
-const loginData = ref<any[]>([])
-const loginPagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50],
-  onChange: (page: number) => {
-    loginPagination.page = page
-    loadLoginLogs()
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    loginPagination.pageSize = pageSize
-    loginPagination.page = 1
-    loadLoginLogs()
-  },
-})
+const loginLoading = loginTable.loading
+const loginData = loginTable.tableData
+const loginPagination = loginTable.pagination
+const loadLoginLogs = loginTable.loadData
+const handleLoginSorterChange = loginTable.handleSorterChange
 
 const loginColumns: DataTableColumns = [
   { type: 'selection' },
@@ -671,24 +660,11 @@ const loginColumns: DataTableColumns = [
 ]
 
 // Registration logs
-const registrationLoading = ref(false)
-const registrationData = ref<any[]>([])
-const registrationPagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50],
-  onChange: (page: number) => {
-    registrationPagination.page = page
-    loadRegistrationLogs()
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    registrationPagination.pageSize = pageSize
-    registrationPagination.page = 1
-    loadRegistrationLogs()
-  },
-})
+const registrationLoading = registrationTable.loading
+const registrationData = registrationTable.tableData
+const registrationPagination = registrationTable.pagination
+const loadRegistrationLogs = registrationTable.loadData
+const handleRegistrationSorterChange = registrationTable.handleSorterChange
 
 const registrationColumns: DataTableColumns = [
   { type: 'selection' },
@@ -700,24 +676,11 @@ const registrationColumns: DataTableColumns = [
 ]
 
 // Subscription logs
-const subscriptionLoading = ref(false)
-const subscriptionData = ref<any[]>([])
-const subscriptionPagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50],
-  onChange: (page: number) => {
-    subscriptionPagination.page = page
-    loadSubscriptionLogs()
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    subscriptionPagination.pageSize = pageSize
-    subscriptionPagination.page = 1
-    loadSubscriptionLogs()
-  },
-})
+const subscriptionLoading = subscriptionTable.loading
+const subscriptionData = subscriptionTable.tableData
+const subscriptionPagination = subscriptionTable.pagination
+const loadSubscriptionLogs = subscriptionTable.loadData
+const handleSubscriptionSorterChange = subscriptionTable.handleSorterChange
 
 const subscriptionColumns: DataTableColumns = [
   { type: 'selection' },
@@ -729,24 +692,11 @@ const subscriptionColumns: DataTableColumns = [
 ]
 
 // Balance logs
-const balanceLoading = ref(false)
-const balanceData = ref<any[]>([])
-const balancePagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50],
-  onChange: (page: number) => {
-    balancePagination.page = page
-    loadBalanceLogs()
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    balancePagination.pageSize = pageSize
-    balancePagination.page = 1
-    loadBalanceLogs()
-  },
-})
+const balanceLoading = balanceTable.loading
+const balanceData = balanceTable.tableData
+const balancePagination = balanceTable.pagination
+const loadBalanceLogs = balanceTable.loadData
+const handleBalanceSorterChange = balanceTable.handleSorterChange
 
 const balanceColumns: DataTableColumns = [
   { type: 'selection' },
@@ -766,24 +716,11 @@ const balanceColumns: DataTableColumns = [
 ]
 
 // Commission logs
-const commissionLoading = ref(false)
-const commissionData = ref<any[]>([])
-const commissionPagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50],
-  onChange: (page: number) => {
-    commissionPagination.page = page
-    loadCommissionLogs()
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    commissionPagination.pageSize = pageSize
-    commissionPagination.page = 1
-    loadCommissionLogs()
-  },
-})
+const commissionLoading = commissionTable.loading
+const commissionData = commissionTable.tableData
+const commissionPagination = commissionTable.pagination
+const loadCommissionLogs = commissionTable.loadData
+const handleCommissionSorterChange = commissionTable.handleSorterChange
 
 const commissionColumns: DataTableColumns = [
   { type: 'selection' },
@@ -801,117 +738,7 @@ const commissionColumns: DataTableColumns = [
   { title: '创建时间', key: 'created_at', width: 180, resizable: true, sorter: (a: any, b: any) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime() },
 ]
 
-const loadAuditLogs = async () => {
-  auditLoading.value = true
-  try {
-    const res = await getAuditLogs({
-      page: auditPagination.page,
-      page_size: auditPagination.pageSize,
-      sort: auditSortState.value.sort,
-      order: auditSortState.value.order,
-    })
-    auditData.value = res.data?.items || res.data || []
-    auditPagination.itemCount = res.data?.total || 0
-  } catch (error: any) {
-    message.error(error.message || '加载失败')
-  } finally {
-    auditLoading.value = false
-  }
-}
-
-const loadLoginLogs = async () => {
-  loginLoading.value = true
-  try {
-    const res = await getLoginLogs({
-      page: loginPagination.page,
-      page_size: loginPagination.pageSize,
-      sort: loginSortState.value.sort,
-      order: loginSortState.value.order,
-    })
-    loginData.value = res.data?.items || res.data || []
-    loginPagination.itemCount = res.data?.total || 0
-  } catch (error: any) {
-    message.error(error.message || '加载失败')
-  } finally {
-    loginLoading.value = false
-  }
-}
-
-const loadRegistrationLogs = async () => {
-  registrationLoading.value = true
-  try {
-    const res = await getRegistrationLogs({
-      page: registrationPagination.page,
-      page_size: registrationPagination.pageSize,
-      sort: registrationSortState.value.sort,
-      order: registrationSortState.value.order,
-    })
-    registrationData.value = res.data?.items || res.data || []
-    registrationPagination.itemCount = res.data?.total || 0
-  } catch (error: any) {
-    message.error(error.message || '加载失败')
-  } finally {
-    registrationLoading.value = false
-  }
-}
-
-const loadSubscriptionLogs = async () => {
-  subscriptionLoading.value = true
-  try {
-    const res = await getSubscriptionLogs({
-      page: subscriptionPagination.page,
-      page_size: subscriptionPagination.pageSize,
-      sort: subscriptionSortState.value.sort,
-      order: subscriptionSortState.value.order,
-    })
-    subscriptionData.value = res.data?.items || res.data || []
-    subscriptionPagination.itemCount = res.data?.total || 0
-  } catch (error: any) {
-    message.error(error.message || '加载失败')
-  } finally {
-    subscriptionLoading.value = false
-  }
-}
-
-const loadBalanceLogs = async () => {
-  balanceLoading.value = true
-  try {
-    const res = await getBalanceLogs({
-      page: balancePagination.page,
-      page_size: balancePagination.pageSize,
-      sort: balanceSortState.value.sort,
-      order: balanceSortState.value.order,
-    })
-    balanceData.value = res.data?.items || res.data || []
-    balancePagination.itemCount = res.data?.total || 0
-  } catch (error: any) {
-    message.error(error.message || '加载失败')
-  } finally {
-    balanceLoading.value = false
-  }
-}
-
-const loadCommissionLogs = async () => {
-  commissionLoading.value = true
-  try {
-    const res = await getCommissionLogs({
-      page: commissionPagination.page,
-      page_size: commissionPagination.pageSize,
-      sort: commissionSortState.value.sort,
-      order: commissionSortState.value.order,
-    })
-    commissionData.value = res.data?.items || res.data || []
-    commissionPagination.itemCount = res.data?.total || 0
-  } catch (error: any) {
-    message.error(error.message || '加载失败')
-  } finally {
-    commissionLoading.value = false
-  }
-}
-
 // System logs
-const systemLoading = ref(false)
-const systemData = ref<any[]>([])
 const systemLevelFilter = ref<string | null>(null)
 const systemModuleFilter = ref<string | null>(null)
 const levelOptions = [
@@ -937,22 +764,11 @@ const moduleOptions = [
   { label: '管理操作', value: 'admin' },
   { label: '系统', value: 'system' },
 ]
-const systemPagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50],
-  onChange: (page: number) => {
-    systemPagination.page = page
-    loadSystemLogs()
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    systemPagination.pageSize = pageSize
-    systemPagination.page = 1
-    loadSystemLogs()
-  },
-})
+const systemLoading = systemTable.loading
+const systemData = systemTable.tableData
+const systemPagination = systemTable.pagination
+const loadSystemLogs = systemTable.loadData
+const handleSystemSorterChange = systemTable.handleSorterChange
 
 const systemColumns: DataTableColumns = [
   { type: 'selection' },
@@ -1018,106 +834,6 @@ const copyTab = async (key: string) => {
   else message.error('复制失败，请手动选择文本')
 }
 
-const loadSystemLogs = async () => {
-  systemLoading.value = true
-  try {
-    const params: any = { page: systemPagination.page, page_size: systemPagination.pageSize, sort: systemSortState.value.sort, order: systemSortState.value.order }
-    if (systemLevelFilter.value) params.level = systemLevelFilter.value
-    if (systemModuleFilter.value) params.module = systemModuleFilter.value
-    const res = await getSystemLogs(params)
-    systemData.value = res.data?.items || res.data || []
-    systemPagination.itemCount = res.data?.total || 0
-  } catch (error: any) {
-    message.error(error.message || '加载失败')
-  } finally {
-    systemLoading.value = false
-  }
-}
-
-const handleAuditSorterChange = (sorter: any) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    auditSortState.value.sort = sorter.columnKey
-    auditSortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    auditSortState.value.sort = 'id'
-    auditSortState.value.order = 'desc'
-  }
-  auditPagination.page = 1
-  loadAuditLogs()
-}
-
-const handleLoginSorterChange = (sorter: any) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    loginSortState.value.sort = sorter.columnKey
-    loginSortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    loginSortState.value.sort = 'id'
-    loginSortState.value.order = 'desc'
-  }
-  loginPagination.page = 1
-  loadLoginLogs()
-}
-
-const handleRegistrationSorterChange = (sorter: any) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    registrationSortState.value.sort = sorter.columnKey
-    registrationSortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    registrationSortState.value.sort = 'id'
-    registrationSortState.value.order = 'desc'
-  }
-  registrationPagination.page = 1
-  loadRegistrationLogs()
-}
-
-const handleSubscriptionSorterChange = (sorter: any) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    subscriptionSortState.value.sort = sorter.columnKey
-    subscriptionSortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    subscriptionSortState.value.sort = 'id'
-    subscriptionSortState.value.order = 'desc'
-  }
-  subscriptionPagination.page = 1
-  loadSubscriptionLogs()
-}
-
-const handleBalanceSorterChange = (sorter: any) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    balanceSortState.value.sort = sorter.columnKey
-    balanceSortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    balanceSortState.value.sort = 'id'
-    balanceSortState.value.order = 'desc'
-  }
-  balancePagination.page = 1
-  loadBalanceLogs()
-}
-
-const handleCommissionSorterChange = (sorter: any) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    commissionSortState.value.sort = sorter.columnKey
-    commissionSortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    commissionSortState.value.sort = 'id'
-    commissionSortState.value.order = 'desc'
-  }
-  commissionPagination.page = 1
-  loadCommissionLogs()
-}
-
-const handleSystemSorterChange = (sorter: any) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    systemSortState.value.sort = sorter.columnKey
-    systemSortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    systemSortState.value.sort = 'id'
-    systemSortState.value.order = 'desc'
-  }
-  systemPagination.page = 1
-  loadSystemLogs()
-}
-
 const handleTabChange = (value: string) => {
   currentTab.value = value
   switch (value) {
@@ -1177,18 +893,12 @@ onMounted(() => {
   padding: 20px;
 }
 
-/* 分页：桌面靠右，手机居中 */
-.list-pagination { margin-top: 16px; justify-content: flex-end; }
 
 /* 日志卡片样式（.mobile-card / .card-header / .card-row…）全部交给全局
    mobile-cards.css + admin-mobile.css，页面不再覆盖，手机端才是 App 列表样式。 */
 
 /* 可选中卡片：左侧给复选框留位（兜底，防止被其他层叠规则盖掉） */
 .mobile-card.is-selectable { padding-left: 44px !important; }
-@media (max-width: 767px) {
-  /* 左右留白由全局统一给（mobile-app-ui.css + admin-mobile.css），页面不再自带内边距 */
-  .list-pagination { justify-content: center; }
-}
 </style>
 
 <style scoped>

@@ -22,15 +22,7 @@
       </n-grid>
 
       <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机固定在底部标签栏上方） -->
-      <BatchSelectBar
-        :total="selection.total.value"
-        :selected-count="selection.count.value"
-        :all-selected="selection.allSelected.value"
-        :indeterminate="selection.indeterminate.value"
-        label="个奖池"
-        @toggle-all="selection.toggleAll"
-        @clear="selection.clear"
-      >
+      <BatchSelectBar :selection="selection" label="个奖池">
         <n-button size="small" type="error" :disabled="!selection.count.value" @click="handleBatchDeletePools">
           批量删除
         </n-button>
@@ -131,7 +123,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, h, onActivated, onMounted } from 'vue'
+import { ref, reactive, computed, h } from 'vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { NButton, NTag, NSpace, useMessage, useDialog } from 'naive-ui'
 import { useAppStore } from '@/stores/app'
 import { formatCurrency, formatAmount } from '@/utils/amount'
@@ -365,10 +358,8 @@ const handleDeletePrize = (id: number) => {
   })
 }
 
-onMounted(() => { loadPools(); loadStats() })
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => { loadPools(); loadStats() })
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(() => { loadPools(); loadStats() })
 </script>
 
 <style scoped>

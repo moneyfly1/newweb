@@ -64,7 +64,7 @@
               size="small"
             />
             <div class="pager">
-              <n-pagination
+              <list-pagination
                 v-model:page="userPage"
                 :page-size="pageSize"
                 :item-count="userTotal"
@@ -91,7 +91,7 @@
               :row-key="(r) => r.key"
             />
             <div class="pager">
-              <n-pagination
+              <list-pagination
                 v-model:page="groupPage"
                 :page-size="pageSize"
                 :item-count="groupTotal"
@@ -149,6 +149,7 @@
 
 <script setup>
 import { computed, h, onMounted, ref } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
 import { NButton, NTag, useMessage } from 'naive-ui'
 import { getDeviceUsageGroups, getDeviceUsageUsers, notifyClientUpgrade } from '@/api/admin'
 import { useAppStore } from '@/stores/app'

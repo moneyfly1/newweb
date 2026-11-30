@@ -13,15 +13,7 @@
       </div>
 
       <!-- 全选 / 批量操作：公共组件（桌面在表格上方，手机固定在底部标签栏上方） -->
-      <BatchSelectBar
-        :total="selection.total.value"
-        :selected-count="selection.count.value"
-        :all-selected="selection.allSelected.value"
-        :indeterminate="selection.indeterminate.value"
-        label="个等级"
-        @toggle-all="selection.toggleAll"
-        @clear="selection.clear"
-      >
+      <BatchSelectBar :selection="selection" label="个等级">
         <n-button size="small" type="error" :disabled="!selection.count.value" @click="handleBatchDelete">批量删除</n-button>
       </BatchSelectBar>
 
@@ -76,14 +68,13 @@
         </div>
       </template>
 
-      <n-pagination
+      <list-pagination
         v-if="pagination.itemCount > pagination.pageSize"
         v-model:page="pagination.page"
         v-model:page-size="pagination.pageSize"
         :item-count="pagination.itemCount"
         :page-sizes="[10, 20, 50]"
         show-size-picker
-        style="margin-top: 16px; justify-content: flex-end"
         @update:page="handlePageChange"
         @update:page-size="handlePageSizeChange"
       />
@@ -159,7 +150,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, h, onActivated, onMounted } from 'vue'
+import { ref, reactive, computed, h } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { NButton, NTag, NSpace, useMessage, useDialog } from 'naive-ui'
 import { listUserLevels, createUserLevel, updateUserLevel, deleteUserLevel } from '@/api/admin'
 import { useTable } from '@/composables/useTable'
@@ -375,14 +368,8 @@ const handleBatchDelete = () => {
   })
 }
 
-onMounted(() => {
-  loadLevels()
-})
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  loadLevels()
-})
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(loadLevels)
 </script>
 
 <style scoped>

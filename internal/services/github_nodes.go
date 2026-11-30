@@ -76,7 +76,7 @@ type GithubNodesService struct {
 	mu             sync.Mutex
 	running        bool
 	scheduled      bool
-	logs           []LogEntry
+	logs           serviceLogBuffer
 	lastSyncAt     time.Time
 	lastResult     string // "" / "success" / "error"
 	lastError      string
@@ -93,51 +93,21 @@ var (
 // GetGithubNodesService 获取单例
 func GetGithubNodesService() *GithubNodesService {
 	githubNodesOnce.Do(func() {
-		githubNodesInstance = &GithubNodesService{
-			logs: make([]LogEntry, 0),
-		}
+		githubNodesInstance = &GithubNodesService{}
 	})
 	return githubNodesInstance
 }
 
-func (s *GithubNodesService) IsRunning() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.running
-}
-
-func (s *GithubNodesService) IsScheduled() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.scheduled
-}
-
 func (s *GithubNodesService) GetLogs() []LogEntry {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	copied := make([]LogEntry, len(s.logs))
-	copy(copied, s.logs)
-	return copied
+	return s.logs.list()
 }
 
 func (s *GithubNodesService) ClearLogs() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.logs = make([]LogEntry, 0)
+	s.logs.clear()
 }
 
 func (s *GithubNodesService) addLog(level, message string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry := LogEntry{
-		Time:    time.Now().Format(utils.LayoutDateTime),
-		Message: message,
-		Level:   level,
-	}
-	s.logs = append(s.logs, entry)
-	if len(s.logs) > 500 {
-		s.logs = s.logs[len(s.logs)-500:]
-	}
+	s.logs.add(level, message)
 	log.Printf("[GithubNodes][%s] %s", level, message)
 }
 
@@ -216,41 +186,25 @@ func (s *GithubNodesService) StartSchedule() {
 	s.ticker = time.NewTicker(time.Minute)
 	s.mu.Unlock()
 
-	go func() {
-		for {
-			select {
-			case <-s.ticker.C:
-				cfg := s.LoadConfig()
-				if !cfg.Enabled {
-					continue
-				}
-				s.mu.Lock()
-				due := s.lastSyncAt.IsZero() || time.Since(s.lastSyncAt) >= time.Duration(cfg.Interval)*time.Minute
-				s.mu.Unlock()
-				if due {
-					_ = s.Start() // 正在运行时 Start 返回错误，直接跳过
-				}
-			case <-s.scheduleStopCh:
-				return
-			}
+	go runScheduleLoop(s.ticker, s.scheduleStopCh, func() {
+		cfg := s.LoadConfig()
+		if !cfg.Enabled {
+			return
 		}
-	}()
+		s.mu.Lock()
+		due := s.lastSyncAt.IsZero() || time.Since(s.lastSyncAt) >= time.Duration(cfg.Interval)*time.Minute
+		s.mu.Unlock()
+		if due {
+			_ = s.Start() // 正在运行时 Start 返回错误，直接跳过
+		}
+	})
 }
 
 // StopSchedule 停止定时调度
 func (s *GithubNodesService) StopSchedule() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ticker != nil {
-		s.ticker.Stop()
-	}
-	if s.scheduleStopCh != nil {
-		select {
-		case <-s.scheduleStopCh:
-		default:
-			close(s.scheduleStopCh)
-		}
-	}
+	stopScheduleTicker(s.ticker, s.scheduleStopCh)
 	s.scheduled = false
 }
 

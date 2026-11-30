@@ -51,7 +51,9 @@ func (s *Scheduler) Start() {
 	utils.SysInfo("scheduler", "后台任务调度器已启动")
 
 	s.startLoop("EmailQueue", 30*time.Second, processEmailQueueTask)
-	s.startLoop("NodeHealthCheck", 5*time.Minute, nodeHealthCheckTask)
+	// 节点健康检查频率改为后台可配（默认 15 分钟）：5 分钟 × 数百节点会产生明显写放大，
+	// 见 review/02-performance.md。修改后需重启生效（ticker 在 Start 时创建）。
+	s.startLoop("NodeHealthCheck", nodeHealthCheckInterval(), nodeHealthCheckTask)
 	// 专线节点订阅来源：按各来源自己的间隔判断是否到点（每 10 分钟检查一次），
 	// 订阅内容一变节点就跟着更新，避免导入的专线节点长期不更新而失效。
 	s.startLoop("CustomNodeSync", 10*time.Minute, customNodeSyncTask)
@@ -132,6 +134,20 @@ func nodeHealthCheckTask() {
 	if tested > 0 {
 		utils.SysInfo("scheduler", fmt.Sprintf("节点健康检查完成: 已测 %d 个, 在线 %d 个", tested, online))
 	}
+}
+
+// defaultNodeHealthIntervalMinutes 节点健康检查默认间隔（分钟）。
+// 原实现硬编码 5 分钟；节点规模上来后（线上 ~571 节点）会产生持续写放大，
+// 现改为后台可配 `node_health_check_interval_minutes`，未配置/非法/<=0 时用 15 分钟。
+const defaultNodeHealthIntervalMinutes = 15
+
+// nodeHealthCheckInterval 解析节点健康检查间隔（供 Start 与单测使用）。
+func nodeHealthCheckInterval() time.Duration {
+	minutes := utils.GetIntSetting("node_health_check_interval_minutes", defaultNodeHealthIntervalMinutes)
+	if minutes <= 0 {
+		minutes = defaultNodeHealthIntervalMinutes
+	}
+	return time.Duration(minutes) * time.Minute
 }
 
 // softwareSyncTask 软件版本自动检测：按配置间隔检查 GitHub 最新版（启用时）
@@ -271,10 +287,49 @@ func cleanExpiredCodesTask() {
 }
 
 // cancelExpiredOrdersTask cancels pending orders past their expire_time.
+// cancelExpiredOrdersTask cancels pending orders past their expire_time.
+//
+// 修复 review/01-backend.md P1-2/P1-3：
+//   - 过期前先把「用余额抵扣过」的订单余额退回（原实现直接置 expired，用户余额白扣）；
+//   - 有网关流水但仍是 pending 的过期订单独告警（回调可能晚到/丢失），不自动退款（需对账）；
+//   - 状态更新仍是条件 UPDATE（status=pending），不会覆盖并发回调刚置为 paid 的订单。
 func cancelExpiredOrdersTask() {
 	db := database.GetDB()
+	now := time.Now()
+
+	// 1) 退还余额抵扣（幂等；已退过的订单退款函数返回 0，不会重复退）
+	var balanceOrders []models.Order
+	if err := db.Select("id", "order_no", "user_id", "extra_data").
+		Where("status = ? AND expire_time < ? AND extra_data LIKE ?",
+			models.OrderStatusPending, now, "%balance_deducted%").
+		Find(&balanceOrders).Error; err != nil {
+		utils.SysError("scheduler", fmt.Sprintf("查询待过期订单（余额抵扣）失败: %v", err))
+	} else {
+		for i := range balanceOrders {
+			refunded, rerr := RefundOrderBalanceDeduction(db, balanceOrders[i].ID)
+			if rerr != nil {
+				utils.SysError("scheduler", fmt.Sprintf("过期订单退还余额抵扣失败: order=%s err=%v", balanceOrders[i].OrderNo, rerr))
+				continue
+			}
+			if refunded > 0 {
+				utils.SysInfo("scheduler", fmt.Sprintf("过期订单已退还余额抵扣 %.2f 元: order=%s", refunded, balanceOrders[i].OrderNo))
+			}
+		}
+	}
+
+	// 2) 已创建网关支付但未完成支付的过期订单：告警，交由人工/对账任务核验
+	var gatewayPending int64
+	db.Model(&models.Order{}).
+		Where("status = ? AND expire_time < ? AND payment_transaction_id IS NOT NULL AND payment_transaction_id <> ?",
+			models.OrderStatusPending, now, "").
+		Count(&gatewayPending)
+	if gatewayPending > 0 {
+		utils.SysWarn("scheduler", fmt.Sprintf("有 %d 个已创建网关支付但已过期的待支付订单，请核对网关流水与回调是否丢失（晚到回调会按支付成功补开通）", gatewayPending))
+	}
+
+	// 3) 批量置过期
 	result := db.Model(&models.Order{}).
-		Where("status = ? AND expire_time < ?", models.OrderStatusPending, time.Now()).
+		Where("status = ? AND expire_time < ?", models.OrderStatusPending, now).
 		Update("status", models.OrderStatusExpired)
 	if result.RowsAffected > 0 {
 		log.Printf("[Scheduler] 已取消 %d 个过期订单", result.RowsAffected)

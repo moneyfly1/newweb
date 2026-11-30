@@ -83,15 +83,7 @@
 
           <template v-else>
             <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机端自动变成固定在底部的操作栏） -->
-            <BatchSelectBar
-              :total="selection.total.value"
-              :selected-count="selection.count.value"
-              :all-selected="selection.allSelected.value"
-              :indeterminate="selection.indeterminate.value"
-              label="个邀请码"
-              @toggle-all="selection.toggleAll"
-              @clear="selection.clear"
-            >
+            <BatchSelectBar :selection="selection" label="个邀请码">
               <n-button size="small" :disabled="!selection.count.value" @click="handleBatchCopyLinks">
                 批量复制链接
               </n-button>

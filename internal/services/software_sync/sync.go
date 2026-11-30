@@ -167,13 +167,6 @@ func parsePrefixes(raw string) []string {
 // 同步主流程：GitHub 最新版检测 → 更新版本记录 + 写 pan:// 配置
 // ---------------------------------------------------------------------------
 
-// IsRunning 是否正在同步
-func IsRunning() bool {
-	statusMu.Lock()
-	defer statusMu.Unlock()
-	return syncRunning
-}
-
 // TriggerAsync 后台触发一次同步（已在运行则忽略）
 func TriggerAsync() bool {
 	statusMu.Lock()

@@ -7,21 +7,95 @@
       </div>
     </div>
 
+    <!-- 手机端工具条：标题 + 当前 Tab 的新增入口 + 文章分类筛选（桌面隐藏） -->
+    <div v-if="appStore.isMobile" class="mobile-toolbar app-sticky-toolbar">
+      <div class="mobile-toolbar-title">{{ tab === 'articles' ? '知识库文章' : '分类管理' }}</div>
+      <div class="mobile-toolbar-controls">
+        <n-button size="small" type="primary" @click="tab === 'articles' ? handleAddArticle() : handleAddCategory()">
+          <template #icon><n-icon><AddOutline /></n-icon></template>
+          {{ tab === 'articles' ? '新增文章' : '新增分类' }}
+        </n-button>
+        <n-select
+          v-if="tab === 'articles'"
+          v-model:value="filterCategory"
+          :options="categoryFilterOptions"
+          clearable
+          size="small"
+          placeholder="按分类筛选"
+        />
+      </div>
+    </div>
+
     <n-card :bordered="false">
       <n-tabs type="line" v-model:value="tab">
         <n-tab-pane name="articles" tab="知识库文章">
           <n-space vertical>
-            <n-space>
+            <n-space v-if="!appStore.isMobile">
               <n-button type="primary" @click="handleAddArticle">新增文章</n-button>
               <n-select v-model:value="filterCategory" :options="categoryFilterOptions" clearable placeholder="按分类筛选" style="width: 200px" />
             </n-space>
-            <n-data-table :columns="articleColumns" :data="articles" :loading="loadingArticles" :pagination="{ pageSize: 20 }" size="small" />
+            <n-data-table
+              v-if="!appStore.isMobile"
+              :columns="articleColumns"
+              :data="articles"
+              :loading="loadingArticles"
+              :pagination="{ pageSize: 20 }"
+              size="small"
+            />
+            <!-- 手机端：卡片列表（本页此前是唯一仍渲染桌面表的后台列表页之一） -->
+            <template v-else>
+              <n-spin :show="loadingArticles">
+                <div v-if="articles.length === 0" class="mobile-empty">暂无文章</div>
+                <div v-else class="mobile-card-list">
+                  <div v-for="a in pagedMobileArticles" :key="a.id" class="mobile-card">
+                    <div class="card-header">
+                      <div class="card-title">{{ a.title }}</div>
+                      <n-tag size="small" :bordered="false">{{ categoryName(a.category_id) }}</n-tag>
+                    </div>
+                    <div class="card-body">
+                      <div class="card-row"><span class="card-label">ID</span><span>{{ a.id }}</span></div>
+                      <div class="card-row"><span class="card-label">浏览量</span><span>{{ a.view_count || 0 }}</span></div>
+                      <div v-if="a.summary" class="card-row"><span class="card-label">摘要</span><span>{{ a.summary }}</span></div>
+                    </div>
+                    <div class="card-actions">
+                      <n-button size="small" type="primary" @click="handleEditArticle(a)">编辑</n-button>
+                      <n-button size="small" type="error" @click="handleDeleteArticle(a)">删除</n-button>
+                    </div>
+                  </div>
+                </div>
+              </n-spin>
+              <list-pagination
+                v-if="articles.length > mobilePageSize"
+                v-model:page="mobileArticlePage"
+                :page-size="mobilePageSize"
+                :item-count="articles.length"
+                style="margin-top: 12px; justify-content: center"
+              />
+            </template>
           </n-space>
         </n-tab-pane>
         <n-tab-pane name="categories" tab="分类管理">
           <n-space vertical>
-            <n-button type="primary" @click="handleAddCategory">新增分类</n-button>
-            <n-data-table :columns="categoryColumns" :data="categories" :loading="loadingCategories" size="small" />
+            <n-button v-if="!appStore.isMobile" type="primary" @click="handleAddCategory">新增分类</n-button>
+            <n-data-table v-if="!appStore.isMobile" :columns="categoryColumns" :data="categories" :loading="loadingCategories" size="small" />
+            <n-spin v-else :show="loadingCategories">
+              <div v-if="categories.length === 0" class="mobile-empty">暂无分类</div>
+              <div v-else class="mobile-card-list">
+                <div v-for="c in categories" :key="c.id" class="mobile-card">
+                  <div class="card-header">
+                    <div class="card-title">{{ c.icon }} {{ c.name }}</div>
+                  </div>
+                  <div class="card-body">
+                    <div class="card-row"><span class="card-label">ID</span><span>{{ c.id }}</span></div>
+                    <div class="card-row"><span class="card-label">排序</span><span>{{ c.sort_order }}</span></div>
+                  </div>
+                  <div class="card-actions">
+                    <n-button size="small" type="primary" @click="handleEditCategory(c)">编辑</n-button>
+                    <n-button size="small" type="error" @click="handleDeleteCategory(c)">删除</n-button>
+                  </div>
+                </div>
+              </div>
+            </n-spin>
           </n-space>
         </n-tab-pane>
       </n-tabs>
@@ -66,11 +140,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref, watch } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
 import { NButton, NSpace, useMessage } from 'naive-ui'
+import { AddOutline } from '@vicons/ionicons5'
 import request from '@/utils/request'
+import { useAppStore } from '@/stores/app'
 
 const message = useMessage()
+const appStore = useAppStore()
 const tab = ref('articles')
 const articles = ref<any[]>([])
 const categories = ref<any[]>([])
@@ -92,6 +170,21 @@ const categoryForm = reactive<any>({ name: '', icon: '', sort_order: 0 })
 
 const categoryOptions = computed(() => categories.value.map(c => ({ label: c.name, value: c.id })))
 const categoryFilterOptions = categoryOptions
+const categoryName = (id: number | null | undefined) =>
+  categories.value.find(c => c.id === id)?.name || '-'
+
+// 手机端卡片列表分页（桌面端由 n-data-table 内部处理）
+const mobilePageSize = 20
+const mobileArticlePage = ref(1)
+const pagedMobileArticles = computed(() => {
+  const start = (mobileArticlePage.value - 1) * mobilePageSize
+  return articles.value.slice(start, start + mobilePageSize)
+})
+// 分类筛选变化时刷新列表并回到第一页（此前 select 只改值、不重新拉数据）
+watch(filterCategory, () => {
+  mobileArticlePage.value = 1
+  if (tab.value === 'articles') loadArticles()
+})
 
 async function loadCategories() {
   loadingCategories.value = true
@@ -240,3 +333,12 @@ onMounted(async () => {
   await loadArticles()
 })
 </script>
+
+<style scoped>
+/* 手机端卡片操作：本页恰好 2 个按钮，全局默认 3 列会空出一列 */
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+  .knowledge-container :deep(.mobile-card .card-actions) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+</style>

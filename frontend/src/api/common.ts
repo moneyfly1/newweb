@@ -1,10 +1,23 @@
 import request from '@/utils/request'
 
 const PUBLIC_CONFIG_KEY = 'public_config_cache'
-const PUBLIC_CONFIG_TTL = 5 * 60 * 1000
+/**
+ * 站点配置落盘缓存 TTL：≤30s（原 5 分钟太长——后台改支付方式/客服联系方式后，
+ * 存量用户最长 5 分钟仍看到旧配置）。写操作时 utils/request.ts 也会同步清这个键，
+ * 所以正常情况下保存后立即生效，TTL 只是兜底。
+ */
+const PUBLIC_CONFIG_TTL = 30 * 1000
 
-// 站点配置变更频率极低，落盘缓存 5 分钟：
-// 冷启动时省掉一次「浏览器 → CF → 源站」的往返（约 120ms），过期后后台静默刷新。
+/** 主动失效公共配置缓存（后台保存设置后如需立刻生效可显式调用；写请求也会自动清）。 */
+export function invalidatePublicConfig() {
+  try {
+    localStorage.removeItem(PUBLIC_CONFIG_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+// 冷启动时省掉一次「浏览器 → CF → 源站」的往返（约 120ms），过期后静默刷新。
 export const getPublicConfig = async () => {
   try {
     const raw = localStorage.getItem(PUBLIC_CONFIG_KEY)

@@ -62,7 +62,3 @@ func IsTokenBlacklisted(db *gorm.DB, tokenHash string) bool {
 func AddToBlacklist(db *gorm.DB, tokenHash string, userID uint, expiresAt time.Time) error {
 	return db.Create(&TokenBlacklist{TokenHash: tokenHash, UserID: userID, ExpiresAt: expiresAt}).Error
 }
-
-func CleanExpiredTokens(db *gorm.DB) error {
-	return db.Where("expires_at < ?", time.Now()).Delete(&TokenBlacklist{}).Error
-}

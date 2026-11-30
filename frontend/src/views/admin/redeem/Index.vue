@@ -16,15 +16,7 @@
       </div>
 
       <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机固定在底部标签栏上方） -->
-      <BatchSelectBar
-        :total="selection.total.value"
-        :selected-count="selection.count.value"
-        :all-selected="selection.allSelected.value"
-        :indeterminate="selection.indeterminate.value"
-        label="个兑换码"
-        @toggle-all="selection.toggleAll"
-        @clear="selection.clear"
-      >
+      <BatchSelectBar :selection="selection" label="个兑换码">
         <n-button size="small" type="error" :disabled="!selection.count.value" @click="handleBatchDelete">
           批量删除
         </n-button>
@@ -35,7 +27,7 @@
           class="unified-admin-table"
           remote
           :columns="columns"
-          :data="codes"
+          :data="tableData"
           :loading="loading"
           :pagination="pagination"
           :bordered="false"
@@ -46,10 +38,10 @@
       </template>
 
       <template v-else>
-        <div v-if="codes.length === 0" class="mobile-empty">暂无数据</div>
+        <div v-if="tableData.length === 0" class="mobile-empty">暂无数据</div>
         <div v-else class="mobile-card-list">
           <div
-            v-for="row in codes"
+            v-for="row in tableData"
             :key="row.id"
             class="mobile-card is-selectable"
             :class="{ 'is-selected': selection.isSelected(row) }"
@@ -91,8 +83,7 @@
           </div>
         </div>
 
-        <n-pagination
-          class="list-pagination"
+        <list-pagination
           v-model:page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :item-count="pagination.itemCount"
@@ -192,8 +183,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, h, onActivated, onMounted } from 'vue'
-import { usePageLoading } from '@/composables/usePageLoading'
+import { ref, reactive, computed, h } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
+import { useTable } from '@/composables/useTable'
 import { NButton, NTag, NSpace, useMessage, useDialog } from 'naive-ui'
 import { listRedeemCodes, createRedeemCodes, deleteRedeemCode } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
@@ -208,17 +201,28 @@ const message = useMessage()
 const dialog = useDialog()
 const appStore = useAppStore()
 
-const { loading, beginLoad, endLoad } = usePageLoading()
+// 统一列表状态（loading / tableData / pagination / loadData / handleSorterChange）。
+// useTable 内置请求序号守卫，快速翻页/排序时丢弃过期响应；默认排序与迁移前一致。
+const {
+  loading,
+  tableData,
+  pagination,
+  loadData,
+  reload,
+  handleSorterChange,
+} = useTable(listRedeemCodes, {
+  defaultSort: { sort: 'id', order: 'desc' },
+})
+// 兼容原有调用点（生成/删除/批量删除后刷新列表等都调用 loadCodes）
+const loadCodes = loadData
 const submitting = ref(false)
-const codes = ref<any[]>([])
 const showGenerateDrawer = ref(false)
 const showCodesModal = ref(false)
 const generatedCodes = ref<string[]>([])
 const formRef = ref()
-const sortState = ref({ sort: 'id', order: 'desc' })
 
 // 全选 / 多选：全站统一实现（桌面表格与手机卡片共用同一份选择状态）
-const selection = useBatchSelection(() => codes.value)
+const selection = useBatchSelection(() => tableData.value)
 // Naive 的表格要的是数组，这里做一层桥接，保证两边状态一致
 const checkedRowKeys = computed({
   get: () => [...selection.selectedKeys.value],
@@ -231,22 +235,6 @@ const formData = reactive({
   quantity: 1
 })
 
-const pagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50, 100],
-  onChange: (page: number) => {
-    pagination.page = page
-    loadCodes()
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    pagination.pageSize = pageSize
-    pagination.page = 1
-    loadCodes()
-  }
-})
 
 const typeOptions = [
   { label: '余额充值', value: 'balance' },
@@ -327,34 +315,13 @@ const columns = [
   }
 ]
 
-const loadCodes = async () => {
-  beginLoad(codes.value.length > 0)
-  try {
-    const res = await listRedeemCodes({
-      page: pagination.page,
-      page_size: pagination.pageSize,
-      sort: sortState.value.sort,
-      order: sortState.value.order,
-    })
-    codes.value = res.data.items || []
-    pagination.itemCount = res.data.total || 0
-  } catch (error: any) {
-    message.error(error.message || '加载兑换码列表失败')
-  } finally {
-    endLoad()
+// 删除后刷新：若删掉的是当前页最后一条且不在第一页，回退一页再请求（避免停在空页）
+const refreshAfterDelete = async () => {
+  await loadData()
+  if (tableData.value.length === 0 && pagination.page > 1) {
+    pagination.page -= 1
+    await loadData()
   }
-}
-
-const handleSorterChange = (sorter: any) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    sortState.value.sort = sorter.columnKey
-    sortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    sortState.value.sort = 'id'
-    sortState.value.order = 'desc'
-  }
-  pagination.page = 1
-  loadCodes()
 }
 
 const handleGenerate = () => {
@@ -384,8 +351,9 @@ const handleSubmit = async () => {
     generatedCodes.value = res.data.codes || []
     showGenerateDrawer.value = false
     showCodesModal.value = true
-    
-    await loadCodes()
+
+    // 批量生成后回到第 1 页（新生成的兑换码默认按 id desc 在最前面）
+    await reload()
   } catch (error: any) {
     message.error(error.message || '生成失败')
   } finally {
@@ -414,7 +382,7 @@ const handleDelete = (id: number) => {
       try {
         await deleteRedeemCode(id)
         message.success('删除成功')
-        await loadCodes()
+        await refreshAfterDelete()
       } catch (error: any) {
         message.error(error.message || '删除失败')
       }
@@ -442,20 +410,14 @@ const handleBatchDelete = () => {
         await Promise.all(rows.map((r: any) => deleteRedeemCode(r.id)))
         message.success('批量删除成功')
         selection.clear()
-        loadCodes()
+        await refreshAfterDelete()
       } catch { message.error('批量删除失败') }
     }
   })
 }
 
-onMounted(() => {
-  loadCodes()
-})
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  loadCodes()
-})
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(loadCodes)
 </script>
 
 <style scoped>
@@ -474,8 +436,6 @@ onActivated(() => {
   overflow-wrap: anywhere;
 }
 
-/* 分页：桌面靠右，手机居中 */
-.list-pagination { margin-top: 16px; justify-content: flex-end; }
 
 /* 手机端工具条：标题 + 操作按钮各占一行，按钮允许换行（不会横向溢出） */
 /* 卡片内容区在手机端无左右内边距，工具条不再用全局的 -12px 出血，避免越过卡片边界 */
@@ -484,9 +444,4 @@ onActivated(() => {
 .redeem-toolbar__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .redeem-toolbar__actions .n-button { flex: 1 1 0; min-width: 0; }
 
-@media (max-width: 767px) {
-  /* 左右留白与底部批量栏空间都由全局统一给，页面不再自己加内边距 */
-  .list-pagination { justify-content: center; }
-  /* 选中态与复选框让位已由公共层 mobile-app-ui.css 统一提供，页面不再各写一套 */
-}
 </style>

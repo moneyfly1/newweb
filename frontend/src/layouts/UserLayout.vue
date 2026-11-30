@@ -33,7 +33,7 @@
         <div id="main-content" tabindex="-1">
           <router-view v-slot="{ Component }">
             <transition name="page-slide" mode="out-in">
-              <keep-alive :include="cachedViewNames">
+              <keep-alive :include="cachedViewNames" :max="8">
                 <component :is="Component" :key="route.name" />
               </keep-alive>
             </transition>
@@ -71,7 +71,7 @@
       <div id="main-content" tabindex="-1">
         <router-view v-slot="{ Component }">
           <transition name="page-slide" mode="out-in">
-            <keep-alive :include="cachedViewNames">
+            <keep-alive :include="cachedViewNames" :max="8">
               <component :is="Component" :key="route.name" />
             </keep-alive>
           </transition>
@@ -79,7 +79,7 @@
       </div>
     </n-layout-content>
     <div class="mobile-tabbar">
-      <div v-for="tab in mobileTabs" :key="tab.key" class="mobile-tab" :class="{ active: activeKey === tab.key }" @click="handleMenuClick(tab.key)">
+      <div v-for="tab in mobileTabs" :key="tab.key" class="mobile-tab" :class="{ active: activeTabKey === tab.key }" @click="handleMenuClick(tab.key)">
         <n-icon :size="22" :component="tab.icon" />
         <span class="mobile-tab-label">{{ tab.label }}</span>
       </div>
@@ -111,30 +111,15 @@
     </n-drawer>
   </n-layout>
 
-  <!-- Theme Picker Drawer (shared) -->
-  <n-drawer v-model:show="showThemeDrawer" placement="right" :width="appStore.isMobile ? 'calc(100vw - 24px)' : 280" :style="appStore.isMobile ? { margin: '12px 12px 12px 0', borderRadius: '18px', overflow: 'hidden' } : undefined">
-    <n-drawer-content title="选择主题">
-      <div class="theme-picker-grid">
-        <div
-          v-for="t in appStore.availableThemes"
-          :key="t.value"
-          class="theme-picker-item"
-          :class="{ active: appStore.currentTheme === t.value }"
-          @click="appStore.setTheme(t.value)"
-        >
-          <div class="theme-picker-color" :style="{ background: t.color }"></div>
-          <span class="theme-picker-label">{{ t.label }}</span>
-        </div>
-      </div>
-    </n-drawer-content>
-  </n-drawer>
+  <!-- Theme Picker Drawer（公共组件：与 AdminLayout 共用） -->
+  <ThemePickerDrawer v-model:show="showThemeDrawer" />
   </div>
 </template>
 <!-- SCRIPT_SECTION -->
 <script setup lang="ts">
 import { computed, ref, h, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { NIcon } from 'naive-ui'
+import { NIcon, useMessage } from 'naive-ui'
 import {
   HomeOutline, CloudOutline, CartOutline, StorefrontOutline,
   ChatbubblesOutline, ServerOutline, PhonePortraitOutline, PeopleOutline,
@@ -144,15 +129,28 @@ import {
   DocumentTextOutline, ShieldCheckmarkOutline,
 } from '@vicons/ionicons5'
 import { useAppStore } from '@/stores/app'
+import ThemePickerDrawer from '@/components/ThemePickerDrawer.vue'
 import { useUserStore } from '@/stores/user'
 import { getUnreadCount } from '@/api/common'
+import {
+  exitImpersonationToAdmin,
+  exitLegacyImpersonationToAdmin,
+  hasLegacyAdminKeys,
+  isImpersonating,
+} from '@/utils/impersonation'
 
 const router = useRouter()
 const route = useRoute()
 const appStore = useAppStore()
 const userStore = useUserStore()
-// KeepAlive 缓存的高频页面（切换 tab 不重挂载/不重拉数据）
-const cachedViewNames = ['Dashboard', 'Subscription', 'Orders', 'Shop', 'Nodes', 'Devices', 'Invite', 'Settings', 'Coupons', 'Recharge', 'Redeem', 'MysteryBox', 'Notifications', 'LoginHistory']
+const message = useMessage()
+// KeepAlive 缓存名单（按组件 name 匹配，路由懒加载时已在 router/index.ts 统一注入 name）。
+// 只保留「在 onActivated 里会静默刷新数据」的页面：缓存后回来数据才不会变旧。
+// 其余页面（Nodes/Devices/Invite/Settings/Coupons/Redeem/MysteryBox/Notifications/LoginHistory）
+// 目前只有 onMounted、没有激活刷新，缓存后重新进入将不再重拉数据 —— 保持原先「不缓存」的
+// 既有行为，待对应页面补上 onActivated 刷新后再加回名单。
+// 支付结果页（PaymentReturn）必须保持不缓存。
+const cachedViewNames = ['Dashboard', 'Subscription', 'Orders', 'Shop', 'Recharge']
 const unreadCount = ref(0)
 const showMobileMore = ref(false)
 
@@ -209,6 +207,17 @@ const moreMenuItems = [
 ]
 
 const activeKey = computed(() => route.name as string)
+
+// 手机底部 tab 高亮分组：底部只有 5 个 tab，其余页面（通知/工单/节点/设备/邀请/优惠券…）
+// 都从「我的」里的更多抽屉进入，统一点亮「我的」，避免进入这些页面后底部没有任何高亮。
+const mobileTabGroup: Record<string, string> = {
+  Dashboard: 'Dashboard',
+  Subscription: 'Subscription',
+  Shop: 'Shop',
+  Orders: 'Orders',
+  Settings: 'Settings',
+}
+const activeTabKey = computed(() => mobileTabGroup[String(route.name || '')] || 'Settings')
 const currentTitle = computed(() => {
   const item = menuOptions.find(m => m.key === route.name)
   const mobileItem = mobileTabs.find(m => m.key === route.name)
@@ -220,7 +229,7 @@ function handleMenuClick(key: string) { router.push({ name: key }) }
 
 function handleMoreClick(key: string) {
   showMobileMore.value = false
-  if (key === 'logout') { userStore.logout(); router.push('/login') }
+  if (key === 'logout') { handleLogout() }
   else if (key === 'admin') { router.push('/admin') }
   else { router.push({ name: key }) }
 }
@@ -241,7 +250,7 @@ const userMenuOptions = computed(() => {
 })
 
 function handleUserMenu(key: string) {
-  if (key === 'logout') { userStore.logout(); router.push('/login') }
+  if (key === 'logout') { handleLogout() }
   else if (key === 'admin') { router.push('/admin') }
   else if (key === 'theme-picker') { showThemeDrawer.value = true }
   else if (key === 'settings') { router.push({ name: 'Settings' }) }
@@ -249,19 +258,50 @@ function handleUserMenu(key: string) {
   else if (key === 'privacy') { router.push({ name: 'Privacy' }) }
 }
 
-const isAdminViewing = computed(() => !!localStorage.getItem('admin_token'))
+// 管理员「以用户身份查看」：新方案会话在 sessionStorage（per-tab），
+// 旧版本遗留的 localStorage admin_token/admin_session 也识别（部署升级后的老标签页兼容）。
+const isAdminViewing = computed(() => isImpersonating() || hasLegacyAdminKeys())
 
+/**
+ * 返回管理后台：
+ * - 新方案：清掉本标签页 sessionStorage 里的旁观会话即可 —— localStorage 里的管理员会话
+ *   从头到尾没有被覆盖，整页跳转 /admin 会以管理员身份重新初始化；
+ * - 旧方案兼容：把 legacy admin_token/admin_session 快照恢复到 localStorage 后跳转；
+ * - 快照缺失：提示重新登录（不再从 localStorage 恢复被观察用户 token）。
+ */
 function returnToAdmin() {
-  const adminToken = localStorage.getItem('admin_token')
-  const adminUser = localStorage.getItem('admin_user')
-  if (adminToken) {
-    localStorage.setItem('token', adminToken)
-    if (adminUser) localStorage.setItem('user', adminUser)
-    localStorage.removeItem('admin_token')
-    localStorage.removeItem('admin_user')
-    // Reload to refresh user state
+  if (isImpersonating()) {
+    const restored = exitImpersonationToAdmin()
+    if (!restored) {
+      message.warning('管理员会话已失效，请重新登录')
+      window.location.href = '/admin/login'
+      return
+    }
     window.location.href = '/admin'
+    return
   }
+  if (hasLegacyAdminKeys()) {
+    const restored = exitLegacyImpersonationToAdmin()
+    if (restored) {
+      window.location.href = '/admin'
+      return
+    }
+  }
+  message.warning('管理员会话已失效，请重新登录')
+  window.location.href = '/admin/login'
+}
+
+/**
+ * 退出登录：旁观（以用户身份查看）时改为「结束旁观、返回后台」，
+ * 不会把管理员的登录态一起登出（logout() 已改为旁观态只清本标签页会话）。
+ */
+function handleLogout() {
+  if (isAdminViewing.value) {
+    returnToAdmin()
+    return
+  }
+  userStore.logout()
+  router.push('/login')
 }
 </script>
 <!-- STYLE_SECTION -->
@@ -326,18 +366,6 @@ function returnToAdmin() {
 }
 .mobile-theme-dot.active { border-color: var(--primary-color, var(--primary-color)); box-shadow: 0 0 0 2px var(--primary-color, var(--primary-color))33; }
 .mobile-theme-dot-label { font-size: 10px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.5); }
-
-/* Desktop Theme Picker Drawer */
-.theme-picker-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-.theme-picker-item {
-  display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-height: 56px;
-  border-radius: 8px; cursor: pointer; border: 2px solid transparent;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease; background: var(--primary-color-soft, rgba(102,126,234,0.08));
-}
-.theme-picker-item:hover { border-color: var(--primary-color, var(--primary-color))66; }
-.theme-picker-item.active { border-color: var(--primary-color, var(--primary-color)); background: var(--primary-color, var(--primary-color))11; }
-.theme-picker-color { width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(0,0,0,0.1); }
-.theme-picker-label { font-size: 13px; }
 
 /* Admin Return Banner */
 .admin-return-banner {

@@ -21,15 +21,7 @@
         </n-alert>
 
         <!-- 全选 / 批量（公共组件：手机固定在底部标签栏上方） -->
-        <BatchSelectBar
-          :total="selection.total.value"
-          :selected-count="selection.count.value"
-          :all-selected="selection.allSelected.value"
-          :indeterminate="selection.indeterminate.value"
-          label="个奖池"
-          @toggle-all="selection.toggleAll"
-          @clear="selection.clear"
-        >
+        <BatchSelectBar :selection="selection" label="个奖池">
           <n-button size="small" type="primary" :disabled="!selection.count.value" :loading="batchOpening" @click="handleBatchOpen">
             批量开启
           </n-button>
@@ -130,15 +122,7 @@
           />
         </template>
         <template v-else>
-          <BatchSelectBar
-            :total="historySelection.total.value"
-            :selected-count="historySelection.count.value"
-            :all-selected="historySelection.allSelected.value"
-            :indeterminate="historySelection.indeterminate.value"
-            label="条记录"
-            @toggle-all="historySelection.toggleAll"
-            @clear="historySelection.clear"
-          >
+          <BatchSelectBar :selection="historySelection" label="条记录">
             <n-button size="small" secondary :disabled="!historySelection.count.value" @click="handleCopySelectedHistory">
               复制所选
             </n-button>

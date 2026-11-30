@@ -129,7 +129,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onActivated, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, computed, onUnmounted, nextTick } from 'vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { useMessage } from 'naive-ui'
 import { RefreshOutline, PlayOutline, ReorderThreeOutline } from '@vicons/ionicons5'
 import Sortable from 'sortablejs'
@@ -314,19 +315,17 @@ const initSortable = () => {
   })
 }
 
-onMounted(async () => {
-  await fetchConfig()
-  fetchLogs()
-  startPolling()
-  await nextTick()
-  initSortable()
-})
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  fetchConfig()
-  fetchLogs()
-})
+// 首屏：配置 + 日志 + 启动轮询 + 初始化拖拽排序；KeepAlive 切回只静默刷新配置/日志
+usePageLoad(
+  async () => {
+    await fetchConfig()
+    fetchLogs()
+    startPolling()
+    await nextTick()
+    initSortable()
+  },
+  { refresh: () => { fetchConfig(); fetchLogs() } },
+)
 
 onUnmounted(() => {
   stopPolling()
@@ -345,40 +344,7 @@ onUnmounted(() => {
 .config-update-container {
   padding: 20px;
 }
-.log-viewer {
-  background: #1e1e1e;
-  color: #d4d4d4;
-  font-family: 'Courier New', Courier, monospace;
-  font-size: 13px;
-  padding: 16px;
-  border-radius: 6px;
-  max-height: 400px;
-  overflow-y: auto;
-  min-height: 200px;
-}
-.log-empty {
-  color: var(--text-color-secondary);
-  text-align: center;
-  padding: 40px 0;
-}
-.log-entry {
-  line-height: 1.8;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.log-time {
-  color: #858585;
-  margin-right: 8px;
-}
-.log-level {
-  margin-right: 8px;
-  font-weight: bold;
-}
-.log-info .log-level { color: #569cd6; }
-.log-error .log-level { color: #f44747; }
-.log-error .log-message { color: #f44747; }
-.log-success .log-level { color: #6a9955; }
-.log-success .log-message { color: #6a9955; }
+/* 日志查看器样式见全局 styles/unified.css（两页共用），本页无差异覆盖 */
 
 .url-list {
   display: flex;

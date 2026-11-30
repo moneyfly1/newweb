@@ -1,6 +1,9 @@
 <template>
-  <div class="settings-page">
-    <!-- 统一的页面头部 -->
+  <!-- admin-page-shell：后台通用手机样式层的挂载点（隐藏 .page-header、卡片圆角/内边距、
+       吸顶工具条等规则都以 .admin-page-shell 为前缀）。系统设置此前是唯一没挂这个类的
+       后台页，导致 admin-mobile.css 的一批手机规则对它不生效、本页只能再写一套覆盖。 -->
+  <div class="admin-page-shell settings-page">
+    <!-- 统一的页面头部（手机端由 .admin-page-shell > .page-header 全局隐藏，保存走右下 FAB） -->
     <div class="page-header">
       <div class="header-left">
         <h2 class="page-title">系统设置</h2>
@@ -12,6 +15,11 @@
           保存所有更改
         </n-button>
       </div>
+    </div>
+
+    <!-- 手机端吸顶标题（page-header 被隐藏后仍能看出当前页面；保存用右下角悬浮按钮） -->
+    <div v-if="appStore.isMobile" class="mobile-toolbar app-sticky-toolbar">
+      <div class="mobile-toolbar-title">系统设置</div>
     </div>
 
     <!-- 设置容器：仿应用级布局 -->
@@ -90,7 +98,7 @@
                 <!-- 支付设置 -->
                 <div v-else-if="activeTab === 'payment'" key="payment">
                   <n-alert type="warning" style="margin-bottom: 24px;">敏感密钥在保存时若未修改（显示为 ****）将不会被覆盖。</n-alert>
-                  <n-collapse arrow-placement="right" :default-expanded-names="['alipay', 'stripe']">
+                  <n-collapse arrow-placement="right" :default-expanded-names="[]">
                     <n-collapse-item title="支付宝 (Alipay)" name="alipay">
                       <n-grid :cols="appStore.isMobile ? 1 : 2" :x-gap="32">
                         <n-form-item-gi label="启用状态"><n-switch v-model:value="form.pay_alipay_enabled" /></n-form-item-gi>
@@ -109,9 +117,13 @@
                         <n-form-item-gi label="网关地址" span="2"><n-input v-model:value="form.pay_codepay_gateway" placeholder="https://mzf.akwl.net" /><template #feedback>填写官网地址，系统自动拼接 API 路径</template></n-form-item-gi>
                         <n-form-item-gi label="商户ID"><n-input v-model:value="form.pay_codepay_merchant_id" /></n-form-item-gi>
                         <n-form-item-gi label="商户密钥"><n-input v-model:value="form.pay_codepay_secret_key" type="password" show-password-on="click" /></n-form-item-gi>
-                        <n-form-item-gi label="支付基址" span="2"><n-input v-model:value="form.pay_codepay_base_url" placeholder="https://某站点；留空则回退到支付公网域名" /></n-form-item-gi>
-                        <n-form-item-gi label="异步通知地址" span="2"><n-input v-model:value="form.pay_codepay_notify_url" placeholder="留空则按支付基址自动生成 /api/v1/payment/notify/codepay" /></n-form-item-gi>
-                        <n-form-item-gi label="同步返回地址" span="2"><n-input v-model:value="form.pay_codepay_return_url" placeholder="留空则按支付基址自动生成 /api/v1/payment/success" /></n-form-item-gi>
+                        <n-form-item-gi label="回调与返回地址" span="2">
+                          <n-text depth="3">
+                            无需填写：系统按「支付公网域名」自动生成异步通知
+                            <code>/api/v1/payment/notify/codepay</code> 与同步返回
+                            <code>/api/v1/payment/success</code>（如需覆盖，仅支持后台配置接口）
+                          </n-text>
+                        </n-form-item-gi>
                         <n-form-item-gi label="启用支付宝"><n-switch v-model:value="form.pay_codepay_alipay_enabled" /></n-form-item-gi>
                         <n-form-item-gi label="启用微信支付"><n-switch v-model:value="form.pay_codepay_wxpay_enabled" /></n-form-item-gi>
                       </n-grid>
@@ -250,7 +262,9 @@
                   </n-space>
 
                   <n-divider>体检结果</n-divider>
-                  <n-table v-if="domainChecks.length" :bordered="false" size="small">
+                  <!-- 手机端：7 列语义表无滚动能力，包一层 .table-scroll（styles/mobile-app-ui.css） -->
+                  <div v-if="domainChecks.length" class="table-scroll">
+                  <n-table :bordered="false" size="small">
                     <thead>
                       <tr>
                         <th>域名</th>
@@ -280,6 +294,7 @@
                       </tr>
                     </tbody>
                   </n-table>
+                  </div>
                   <n-empty v-else description="点「一键应用并体检」后显示结果" size="small" />
 
                   <n-alert type="warning" :show-icon="true" style="margin-top: 14px">
@@ -390,7 +405,9 @@
                       </n-text>
                     </n-space>
                     <n-spin :show="backupListLoading || githubBackupListLoading" v-if="restoreSource !== 'github' || form.backup_github_enabled">
-                      <n-table :bordered="false" :single-line="false" size="small" v-if="filteredBackupList.length > 0">
+                      <!-- 手机端：包 .table-scroll 横向滚动，避免 5 列把卡片撑破 -->
+                      <div class="table-scroll" v-if="filteredBackupList.length > 0">
+                      <n-table :bordered="false" :single-line="false" size="small">
                         <thead>
                           <tr>
                             <th>文件名</th>
@@ -414,15 +431,15 @@
                           </tr>
                         </tbody>
                       </n-table>
+                      </div>
                       <n-empty v-else description="当前筛选条件下暂无备份文件" style="padding: 40px 0" />
-                      <n-pagination
+                      <list-pagination
                         v-if="filteredBackupList.length > backupPageSize"
                         v-model:page="backupPage"
                         :page-size="backupPageSize"
                         :item-count="filteredBackupList.length"
                         :page-sizes="[10, 20, 50, 100]"
                         :show-size-picker="true"
-                        style="margin-top: 16px; justify-content: flex-end"
                         @update:page="backupPage = $event"
                         @update:page-size="(ps: number) => { backupPageSize = ps; backupPage = 1 }"
                       />
@@ -475,7 +492,9 @@
                   </n-text>
 
                   <n-h3 prefix="bar">已同步文件（外链地址）</n-h3>
-                  <n-table :bordered="false" :single-line="false" size="small" v-if="ghStatus.files && ghStatus.files.length > 0">
+                  <!-- 手机端：外链地址很长，包 .table-scroll 横向滚动 -->
+                  <div class="table-scroll" v-if="ghStatus.files && ghStatus.files.length > 0">
+                  <n-table :bordered="false" :single-line="false" size="small">
                     <thead>
                       <tr>
                         <th>文件名</th>
@@ -493,6 +512,7 @@
                       </tr>
                     </tbody>
                   </n-table>
+                  </div>
                   <n-empty v-else description="暂无已同步文件，请先填写 Token 并点击立即同步" style="padding: 24px 0" />
 
                   <n-divider />
@@ -610,6 +630,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch, h } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
 import { useMessage, useDialog, NTag } from 'naive-ui'
 import {
   SaveOutline, SettingsOutline, RocketOutline, CardOutline,
@@ -1509,6 +1530,24 @@ onBeforeUnmount(() => {
   .page-header { flex-direction: column; align-items: flex-start; gap: 16px; }
   .header-right { width: 100%; }
   .header-right .n-button { width: 100%; }
+
+  /* 挂了 .admin-page-shell 后，admin-mobile.css 会给所有卡片内容区加 12px 内边距；
+     但本页 settings-card 是「侧边导航 + 表单」App 分栏（content-style="padding:0"），
+     再套一层内边距会把分栏挤成内缩的小方块。这里用更高特异度保持 0 内边距。 */
+  .settings-page :deep(.settings-card > .n-card__content) {
+    padding: 0 !important;
+  }
+  /* 手机端页面左右留白由全局 .admin-page-shell（gutter 0）+ 滚动内容 10px 提供，
+     本页只保留纵向节奏；FAB 悬浮保存按钮会压住内容底部，额外留出 56px 行程。 */
+  .settings-page {
+    padding-top: 8px;
+    padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  }
+  /* 桌面为了让左右分栏等高写死了 700px；手机上内容短时会被撑出一大段空白。 */
+  .settings-card,
+  .settings-layout {
+    min-height: 0;
+  }
 }
 
 /* 切换动画 */
@@ -1524,39 +1563,11 @@ onBeforeUnmount(() => {
   transform: translateX(-10px);
 }
 
-/* GitHub 节点同步日志 */
+/* GitHub 节点同步日志：基础样式见全局 styles/unified.css，这里只保留本页差异 */
 .log-viewer {
-  background: #1e1e1e;
-  color: #d4d4d4;
-  font-family: 'Courier New', Courier, monospace;
-  font-size: 13px;
-  padding: 16px;
-  border-radius: 6px;
-  max-height: 400px;
-  overflow-y: auto;
   min-height: 160px;
 }
 .log-empty {
   color: #666;
-  text-align: center;
-  padding: 40px 0;
 }
-.log-entry {
-  line-height: 1.8;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.log-time {
-  color: #858585;
-  margin-right: 8px;
-}
-.log-level {
-  margin-right: 8px;
-  font-weight: bold;
-}
-.log-info .log-level { color: #569cd6; }
-.log-error .log-level { color: #f44747; }
-.log-error .log-message { color: #f44747; }
-.log-success .log-level { color: #6a9955; }
-.log-success .log-message { color: #6a9955; }
 </style>

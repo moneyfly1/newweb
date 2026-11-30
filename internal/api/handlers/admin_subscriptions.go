@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -178,9 +177,8 @@ func AdminListSubscriptions(c *gin.Context) {
 }
 
 func AdminGetSubscription(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订阅ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订阅ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -279,9 +277,8 @@ func AdminGetSubscription(c *gin.Context) {
 }
 
 func AdminResetSubscription(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订阅ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订阅ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -337,16 +334,14 @@ func AdminResetSubscription(c *gin.Context) {
 }
 
 func AdminExtendSubscription(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订阅ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订阅ID")
+	if !ok {
 		return
 	}
 	var req struct {
 		Days int `json:"days" binding:"required,min=1"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 
@@ -384,9 +379,8 @@ func AdminExtendSubscription(c *gin.Context) {
 // ==================== Coupon Management ====================
 
 func AdminUpdateSubscription(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订阅ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订阅ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -397,33 +391,24 @@ func AdminUpdateSubscription(c *gin.Context) {
 	}
 
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 
-	allowed := map[string]bool{
+	// null 剔除（防 Updates(map) 写 SQL NULL）由 filterAllowedUpdates 统一处理。
+	updates := filterAllowedUpdates(req, map[string]bool{
 		"device_limit": true, "is_active": true, "expire_time": true, "protocol_filter": true,
-	}
-	updates := make(map[string]interface{})
-	for k, v := range req {
-		if !allowed[k] || v == nil {
-			// null 剔除，防 Updates(map) 写 SQL NULL（device_limit/is_active/protocol_filter）
-			continue
+	})
+	// 处理 expire_time：解析失败必须**报错**，不能静默跳过
+	// （静默跳过的后果：接口回成功、面板显示已改，数据库里还是旧值，
+	//   客户端自然一直显示旧的到期时间）。
+	if rawExpire, hasExpire := updates["expire_time"]; hasExpire {
+		expireTime, perr := parseExpireTimeParam(rawExpire)
+		if perr != nil {
+			utils.BadRequest(c, perr.Error())
+			return
 		}
-		// 处理 expire_time：解析失败必须**报错**，不能静默跳过
-		// （静默跳过的后果：接口回成功、面板显示已改，数据库里还是旧值，
-		//   客户端自然一直显示旧的到期时间）。
-		if k == "expire_time" {
-			expireTime, perr := parseExpireTimeParam(v)
-			if perr != nil {
-				utils.BadRequest(c, perr.Error())
-				return
-			}
-			updates[k] = expireTime
-			continue
-		}
-		updates[k] = v
+		updates["expire_time"] = expireTime
 	}
 	if len(updates) == 0 {
 		utils.BadRequest(c, "没有可更新的字段")
@@ -463,9 +448,8 @@ func AdminUpdateSubscription(c *gin.Context) {
 // ==================== Admin Send Subscription Email ====================
 
 func AdminSendSubscriptionEmail(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订阅ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订阅ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -506,16 +490,14 @@ func AdminSendSubscriptionEmail(c *gin.Context) {
 // ==================== Admin Delete User (Full) ====================
 
 func AdminSetSubscriptionExpireTime(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订阅ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订阅ID")
+	if !ok {
 		return
 	}
 	var req struct {
 		ExpireTime string `json:"expire_time" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	// 与用户管理的「设置到期时间」共用同一个解析实现。
@@ -558,9 +540,8 @@ func AdminSetSubscriptionExpireTime(c *gin.Context) {
 
 // AdminClearSubscriptionDevices 清除订阅下全部设备记录（不触碰订阅本身与订阅链接）
 func AdminClearSubscriptionDevices(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的订阅ID")
+	id, ok := parseIDParamValue(c, "id", "无效的订阅ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()

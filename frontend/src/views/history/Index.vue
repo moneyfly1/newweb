@@ -27,15 +27,7 @@
       <n-card :bordered="false">
         <!-- 全选 / 批量操作：这是只读列表（没有任何行内操作），按契约 §2.1 第 3 条
              提供「复制所选」作为批量动作：把所选记录拼成「时间 IP 设备 地点」一行一条。 -->
-        <BatchSelectBar
-          :total="selection.total.value"
-          :selected-count="selection.count.value"
-          :all-selected="selection.allSelected.value"
-          :indeterminate="selection.indeterminate.value"
-          label="条登录记录"
-          @toggle-all="selection.toggleAll"
-          @clear="selection.clear"
-        >
+        <BatchSelectBar :selection="selection" label="条登录记录">
           <n-button size="small" type="primary" :disabled="!selection.count.value" @click="handleCopySelected">
             复制所选
           </n-button>

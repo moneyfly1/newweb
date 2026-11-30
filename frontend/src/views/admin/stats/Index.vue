@@ -16,7 +16,18 @@
               {{ showMoreFilters ? '收起' : '筛选' }}
             </n-button>
             <div class="filter-range" v-show="!appStore.isMobile || showMoreFilters">
+              <!-- 手机端不弹双月历 daterange 面板（面板约 550px 宽，393px 视口必溢出），
+                   改用与桌面 shortcuts 同一套区间预设的下拉；桌面保持原日期区间选择器 -->
+              <n-select
+                v-if="appStore.isMobile"
+                :value="mobileRangeKey"
+                :options="mobileRangeOptions"
+                placeholder="全部时间"
+                clearable
+                @update:value="handleMobileRangeChange"
+              />
               <n-date-picker
+                v-else
                 v-model:value="dateRange"
                 type="daterange"
                 clearable
@@ -316,8 +327,8 @@
 
 
 <script setup lang="ts">
-import { ref, reactive, computed, h, onMounted, defineAsyncComponent } from 'vue'
-import { useMessage, NTag } from 'naive-ui'
+import { ref, computed, h, onMounted, defineAsyncComponent } from 'vue'
+import { useMessage } from 'naive-ui'
 import request from '@/utils/request'
 import { getFinancialReport, exportFinancialReport, getRegionStats, getPaymentStats, getPaymentMethodComparison, getPaymentAnalysis, getAdminUserStats } from '@/api/admin'
 import { formatCountryOnly } from '@/utils/format'
@@ -325,7 +336,6 @@ import DeviceUsageSection from './DeviceUsageSection.vue'
 import { useAppStore } from '@/stores/app'
 import { formatCurrency } from '@/utils/amount'
 const PaymentPieChart = defineAsyncComponent(() => import('../components/PaymentPieChart.vue'))
-import { formatDateTime } from '@/utils/format'
 
 const appStore = useAppStore()
 const message = useMessage()
@@ -387,6 +397,22 @@ const dateShortcuts = {
     const e = Date.now()
     return [e - 89 * 86400000, e] as [number, number]
   },
+}
+
+// 手机端日期区间入口：与桌面 daterange 的 shortcuts 用同一套算法，避免两套口径。
+// 双月历面板宽约 550px，在 393px 视口下会横向溢出且没有可用的窄屏适配，
+// 所以手机端只提供预设区间（自定义区间留给桌面端）。
+const mobileRangeKey = ref<string | null>(null)
+const mobileRangeOptions = Object.keys(dateShortcuts).map(label => ({ label, value: label }))
+const handleMobileRangeChange = (key: string | null) => {
+  mobileRangeKey.value = key
+  if (!key) {
+    dateRange.value = null
+  } else {
+    const make = (dateShortcuts as Record<string, () => [number, number]>)[key]
+    dateRange.value = make ? make() : null
+  }
+  loadFinancialReport()
 }
 const colors = ['var(--success-color)', '#2080f0', 'var(--warning-color)', 'var(--danger-color)', '#8a2be2', '#36ad6a', '#4098fc', '#f2c97d', '#e88080', '#a78bfa']
 const getColor = (index: number) => colors[index % colors.length]
@@ -570,6 +596,8 @@ onMounted(() => {
 .filter-export { display: flex; }
 .filter-range { flex: 1; min-width: 280px; }
 .filter-range :deep(.n-date-picker) { width: 100%; }
+/* 手机端区间预设下拉：与日期选择器同宽，避免在工具条里只占一半 */
+.filter-range :deep(.n-select) { width: 100%; }
 .chart-row { display: flex; align-items: center; margin-bottom: 8px; gap: 8px; }
 .chart-meta { display: flex; align-items: center; gap: 8px; width: 158px; flex-shrink: 0; }
 .chart-label { width: 90px; font-size: 13px; color: var(--text-color-secondary); text-align: right; flex-shrink: 0; }

@@ -587,14 +587,12 @@ func NewAlipayGateway() (*AlipayGateway, error) {
 
 // GetConfig 获取支付配置
 func (g *AlipayGateway) GetConfig() (interface{}, error) {
-	if g.config == nil {
-		config, err := GetAlipayConfig()
-		if err != nil {
-			return nil, err
-		}
-		g.config = config
+	config, err := loadGatewayConfig(g.config, GetAlipayConfig)
+	if err != nil {
+		return nil, err
 	}
-	return g.config, nil
+	g.config = config
+	return config, nil
 }
 
 // IsConfigured 检查是否已配置
@@ -604,15 +602,13 @@ func (g *AlipayGateway) IsConfigured() bool {
 
 // CreatePayment 创建支付
 func (g *AlipayGateway) CreatePayment(orderNo string, amount float64, subject, returnURL, notifyURL string) (interface{}, error) {
-	if g.config == nil {
-		config, err := GetAlipayConfig()
-		if err != nil {
-			return nil, err
-		}
-		g.config = config
+	config, err := loadGatewayConfig(g.config, GetAlipayConfig)
+	if err != nil {
+		return nil, err
 	}
+	g.config = config
 
-	amountStr := fmt.Sprintf("%.2f", amount)
+	amountStr := formatPaymentAmount(amount)
 	res, err := AlipayCreateOrderEx(g.config, orderNo, subject, amountStr, notifyURL, returnURL)
 	if err != nil {
 		return nil, err

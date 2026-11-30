@@ -47,8 +47,7 @@ func AdminCreateCoupon(c *gin.Context) {
 		Status             string   `json:"status"`
 		ApplicablePackages string   `json:"applicable_packages"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 	validFrom, err := parseCouponTime(req.ValidFrom)
@@ -86,9 +85,11 @@ func AdminCreateCoupon(c *gin.Context) {
 }
 
 func AdminUpdateCoupon(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil || id == 0 {
-		utils.BadRequest(c, "无效的ID")
+	id, ok := parseIDParamValue(c, "id", "无效的ID")
+	if !ok || id == 0 {
+		if ok {
+			utils.BadRequest(c, "无效的ID")
+		}
 		return
 	}
 	db := database.GetDB()
@@ -98,27 +99,15 @@ func AdminUpdateCoupon(c *gin.Context) {
 		return
 	}
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
-	allowed := map[string]bool{
+	updates := filterAllowedUpdates(req, map[string]bool{
 		"name": true, "description": true, "type": true, "discount_value": true,
 		"min_amount": true, "valid_from": true, "valid_until": true,
 		"total_quantity": true, "max_uses_per_user": true, "status": true,
 		"applicable_packages": true,
-	}
-	updates := make(map[string]interface{})
-	for k, v := range req {
-		if !allowed[k] {
-			continue
-		}
-		if v == nil {
-			// 时间字段为 null 时跳过，避免把非空 time.Time 列写成 NULL 导致保存失败
-			continue
-		}
-		updates[k] = v
-	}
+	}) // null 剔除：时间字段为 null 时跳过，避免把非空 time.Time 列写成 NULL 导致保存失败
 	if len(updates) == 0 {
 		utils.BadRequest(c, "无有效更新字段")
 		return
@@ -148,9 +137,8 @@ func AdminUpdateCoupon(c *gin.Context) {
 }
 
 func AdminDeleteCoupon(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的优惠券ID")
+	id, ok := parseIDParamValue(c, "id", "无效的优惠券ID")
+	if !ok {
 		return
 	}
 	if err := database.GetDB().Delete(&models.Coupon{}, id).Error; err != nil {
@@ -185,9 +173,8 @@ func AdminListTickets(c *gin.Context) {
 }
 
 func AdminGetTicket(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的工单ID")
+	id, ok := parseIDParamValue(c, "id", "无效的工单ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -203,9 +190,8 @@ func AdminGetTicket(c *gin.Context) {
 }
 
 func AdminUpdateTicket(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的工单ID")
+	id, ok := parseIDParamValue(c, "id", "无效的工单ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -215,20 +201,12 @@ func AdminUpdateTicket(c *gin.Context) {
 		return
 	}
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
-	allowed := map[string]bool{
+	updates := filterAllowedUpdates(req, map[string]bool{
 		"status": true, "priority": true, "assigned_to": true, "admin_notes": true,
-	}
-	updates := make(map[string]interface{})
-	for k, v := range req {
-		if !allowed[k] || v == nil {
-			continue // null 剔除，防 Updates(map) 写 SQL NULL
-		}
-		updates[k] = v
-	}
+	})
 	if len(updates) == 0 {
 		utils.BadRequest(c, "无有效更新字段")
 		return
@@ -252,8 +230,7 @@ func AdminReplyTicket(c *gin.Context) {
 		Content       string `json:"content" binding:"required"`
 		AttachmentIDs []uint `json:"attachment_ids"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	db := database.GetDB()
@@ -319,8 +296,7 @@ func AdminCreateUserLevel(c *gin.Context) {
 		Color          string  `json:"color"`
 		IsActive       *bool   `json:"is_active"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	level := models.UserLevel{
@@ -342,9 +318,8 @@ func AdminCreateUserLevel(c *gin.Context) {
 }
 
 func AdminUpdateUserLevel(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的等级ID")
+	id, ok := parseIDParamValue(c, "id", "无效的等级ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -354,22 +329,14 @@ func AdminUpdateUserLevel(c *gin.Context) {
 		return
 	}
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
-	allowed := map[string]bool{
+	updates := filterAllowedUpdates(req, map[string]bool{
 		"level_name": true, "level_order": true, "discount_rate": true,
 		"min_consumption": true, "benefits": true, "icon_url": true,
 		"color": true, "is_active": true,
-	}
-	updates := make(map[string]interface{})
-	for k, v := range req {
-		if !allowed[k] || v == nil {
-			continue // null 剔除，防 Updates(map) 写 SQL NULL
-		}
-		updates[k] = v
-	}
+	})
 	if len(updates) == 0 {
 		utils.BadRequest(c, "无有效更新字段")
 		return
@@ -412,8 +379,7 @@ func AdminCreateAnnouncement(c *gin.Context) {
 		Content string `json:"content" binding:"required"`
 		Type    string `json:"type"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	ann := models.Announcement{
@@ -432,9 +398,8 @@ func AdminCreateAnnouncement(c *gin.Context) {
 }
 
 func AdminUpdateAnnouncement(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的公告ID")
+	id, ok := parseIDParamValue(c, "id", "无效的公告ID")
+	if !ok {
 		return
 	}
 	var ann models.Announcement
@@ -443,20 +408,12 @@ func AdminUpdateAnnouncement(c *gin.Context) {
 		return
 	}
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
-	allowed := map[string]bool{
+	updates := filterAllowedUpdates(req, map[string]bool{
 		"title": true, "content": true, "type": true, "is_active": true, "sort_order": true,
-	}
-	updates := make(map[string]interface{})
-	for k, v := range req {
-		if !allowed[k] || v == nil {
-			continue // null 剔除，防 Updates(map) 写 SQL NULL
-		}
-		updates[k] = v
-	}
+	})
 	if len(updates) == 0 {
 		utils.BadRequest(c, "无有效更新字段")
 		return

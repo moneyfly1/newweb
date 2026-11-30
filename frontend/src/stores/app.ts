@@ -345,9 +345,34 @@ export const useAppStore = defineStore('app', () => {
     setViewMode(viewMode.value === 'table' ? 'grid' : 'table')
   }
 
+  /**
+   * 是否使用移动端布局。
+   *
+   * 只看 innerWidth 的旧判定在「手机横屏」时会误判：横屏 iPhone 视口约 844×390，
+   * 宽度 ≥768 于是切成桌面布局 —— 220px 侧栏 + 24px 内容内边距，底部 tabbar 与
+   * App 顶栏全部消失，可用高度只剩 390px。
+   *
+   * 这里补一个「触屏 + 视口很矮（横屏）」的判定：触摸设备（pointer: coarse）且
+   * 可视高度 ≤500px 时仍按移动端处理。桌面浏览器（pointer: fine）不受影响；
+   * 平板横屏（1024×768）高度足够，也不会被误判。
+   */
+  function computeIsMobile(): boolean {
+    if (typeof window === 'undefined') return false
+    const coarse = typeof window.matchMedia === 'function'
+      && window.matchMedia('(pointer: coarse)').matches
+    if (coarse && window.innerHeight > 0 && window.innerHeight <= 500) return true
+    return window.innerWidth < 768
+  }
+
   function checkMobile() {
-    isMobile.value = window.innerWidth < 768
+    isMobile.value = computeIsMobile()
     if (isMobile.value) sidebarCollapsed.value = true
+    // 标记根元素：组件 scoped 样式无法改写全局媒体查询时，可用
+    // html.is-mobile-layout 选择器按「当前是否移动布局」分流（本轮全局样式已用
+    // 扩展后的媒体查询覆盖横屏，这个类名作为显式钩子留给组件级样式/调试使用）。
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('is-mobile-layout', isMobile.value)
+    }
   }
 
   let resizeHandler: (() => void) | null = null

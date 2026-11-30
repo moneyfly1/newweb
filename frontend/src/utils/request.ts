@@ -2,6 +2,13 @@ import axios from 'axios'
 import type { AxiosRequestConfig } from 'axios'
 import { useUserStore } from '@/stores/user'
 import router from '@/router'
+import {
+  exitImpersonationToAdmin,
+  getEffectiveRefreshToken,
+  getEffectiveToken,
+  isImpersonating,
+  updateImpersonationTokens,
+} from '@/utils/impersonation'
 
 interface ApiResponse<T = any> {
   code: number
@@ -25,7 +32,13 @@ instance.interceptors.request.use((config: any) => {
 })
 
 const requestCache = new Map<string, { data: any; timestamp: number }>()
-const CACHE_DURATION = 20 * 1000 // 10秒：防重复请求尖峰，又保证列表操作后基本实时可见
+/**
+ * GET 响应短缓存：既压掉「列表 + 计数」这类重复请求尖峰，又保证后台改配置后用户侧
+ * 不会长时间看到旧数据。上限 30s（旧值 20s 与注释 10s 不一致，已统一）。
+ */
+const CACHE_DURATION = 15 * 1000
+/** 站点公共配置的 localStorage 缓存键（api/common.ts#getPublicConfig 写入，这里在写操作后同步失效） */
+const PUBLIC_CONFIG_CACHE_KEY = 'public_config_cache' 
 
 // 只缓存这些列表接口（精确路径匹配，避免 /packages 误配 /admin/packages、/settings 误配 /notification-settings 等）
 // 需要缓存的接口前缀（列表/配置类）。管理后台的列表页来回切换非常频繁，
@@ -67,6 +80,18 @@ function setCache(key: string, data: any) {
 
 function clearResponseCache() {
   requestCache.clear()
+  // 后台保存站点设置/支付方式后，公共配置的 localStorage 缓存（getPublicConfig）也要失效，
+  // 否则用户侧最长要等 TTL 才能看到新配置。写操作统一走这里，无需改后台页面。
+  try {
+    localStorage.removeItem(PUBLIC_CONFIG_CACHE_KEY)
+  } catch {
+    /* 隐私模式下 localStorage 不可用时忽略 */
+  }
+}
+
+/** 主动失效接口缓存（供需要的调用方使用，例如设置页保存成功后）。 */
+export function invalidateApiCache() {
+  clearResponseCache()
 }
 
 let isRefreshing = false
@@ -94,7 +119,7 @@ function processQueue(error: any, newToken: string | null) {
 export function clearRequestSessionCache() {
   csrfTokenCache = ''
   csrfTokenPromise = null
-  requestCache.clear()
+  clearResponseCache()
 }
 
 // 预取 CSRF token，登录后调用以消除首次 mutation 请求的阻塞
@@ -103,8 +128,8 @@ export function prefetchCSRFToken() {
 }
 
 async function ensureCSRFToken(): Promise<string> {
-  const userStore = useUserStore()
-  if (!userStore.token) {
+  // 旁观态用 impersonation token（per-tab），普通登录仍用 store token
+  if (!getEffectiveToken()) {
     return ''
   }
   if (csrfTokenCache) {
@@ -130,16 +155,17 @@ async function ensureCSRFToken(): Promise<string> {
 
 
 instance.interceptors.request.use(async (config) => {
-  const userStore = useUserStore()
-  if (userStore.token) {
-    config.headers.Authorization = `Bearer ${userStore.token}`
+  // token 优先级：管理员旁观会话（sessionStorage，per-tab） > 普通登录（localStorage）
+  const effectiveToken = getEffectiveToken()
+  if (effectiveToken) {
+    config.headers.Authorization = `Bearer ${effectiveToken}`
   }
 
   const method = (config.method || 'get').toUpperCase()
   const url = config.url || ''
   const isAuthEndpoint = url.startsWith('/auth/')
   const needsCSRF = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
-  if (needsCSRF && userStore.token && !isAuthEndpoint) {
+  if (needsCSRF && effectiveToken && !isAuthEndpoint) {
     const csrfToken = await ensureCSRFToken()
     if (csrfToken) {
       config.headers = config.headers || {}
@@ -179,12 +205,17 @@ instance.interceptors.response.use(
     // Attempt token refresh on 401 (skip for auth endpoints and retried requests)
     if (error.response?.status === 401 && !isAuthEndpoint && !originalRequest._retry) {
       const userStore = useUserStore()
+      /** 本标签页是否处于「管理员以用户身份查看」的旁观态 */
+      const impersonating = isImpersonating()
 
       // 跨标签页竞态修复：refresh token 为一次性轮换（后端用后即拉黑），
       // 同一浏览器多个标签页同时 401 时只有一个能刷新成功，其余会因旧 refresh token
       // 已失效而失败并被登出（清空 localStorage + 跳登录页），用户表现为“频繁要重新登录”。
       // 因此刷新前后都先认领其他标签页已写入 localStorage 的新令牌。
+      // 旁观标签页例外：它的 token 在 sessionStorage，不能去认领 localStorage 里管理员标签页的
+      // token（否则会把旁观身份串成管理员），所以直接跳过。
       const claimFreshToken = (): string | null => {
+        if (impersonating) return null
         const latestToken = localStorage.getItem('token') || ''
         const latestRefresh = localStorage.getItem('refresh_token') || ''
         if (latestRefresh && latestRefresh !== userStore.refreshTokenVal) {
@@ -207,7 +238,8 @@ instance.interceptors.response.use(
       const claimedToken = claimFreshToken()
       if (claimedToken) return retryWithToken(claimedToken)
 
-      const storedRefresh = userStore.refreshTokenVal
+      // 旁观态优先用 sessionStorage 的看用户 refresh_token；普通登录用 store/localStorage
+      const storedRefresh = impersonating ? getEffectiveRefreshToken() : userStore.refreshTokenVal
 
       if (storedRefresh) {
         // 已有刷新在进行中：挂入队列，刷新完成后用新 token 统一重放，
@@ -231,11 +263,16 @@ instance.interceptors.response.use(
           const newToken = res.data?.data?.access_token
           const newRefresh = res.data?.data?.refresh_token
           if (newToken) {
+            if (impersonating) {
+              // 旁观会话：只回写本标签页 sessionStorage，绝不覆盖 localStorage 的管理员会话
+              updateImpersonationTokens(newToken, newRefresh)
+            } else {
+              localStorage.setItem('token', newToken)
+              if (newRefresh) localStorage.setItem('refresh_token', newRefresh)
+            }
             userStore.token = newToken
             if (newRefresh) userStore.refreshTokenVal = newRefresh
             csrfTokenCache = ''
-            localStorage.setItem('token', newToken)
-            if (newRefresh) localStorage.setItem('refresh_token', newRefresh)
             processQueue(null, newToken)
             isRefreshing = false
             originalRequest.headers.Authorization = `Bearer ${newToken}`
@@ -249,12 +286,26 @@ instance.interceptors.response.use(
         }
 
         // 刷新失败可能只是输掉了跨标签页竞态：其他标签页此刻可能已刷新成功
+        // （旁观态跳过：不能认领管理员标签页的 token）
         const claimedAfterFail = claimFreshToken()
         if (claimedAfterFail) return retryWithToken(claimedAfterFail)
       }
 
-      // 刷新失败或没有 refresh token — 登出
       csrfTokenCache = ''
+      if (impersonating) {
+        // 旁观会话彻底失效：清掉本标签页的旁观会话，回到管理员后台（有快照）；无快照则回登录页。
+        // 注意：localStorage 里的管理员会话本来就是完整的，这里只是恢复/确认它。
+        const restored = exitImpersonationToAdmin()
+        if (restored) {
+          window.location.assign('/admin')
+          return Promise.reject(new Error('旁观会话已过期，正在返回管理后台'))
+        }
+        userStore.logout(true)
+        router.push('/login')
+        return Promise.reject(new Error('登录已过期，请重新登录'))
+      }
+
+      // 刷新失败或没有 refresh token — 登出
       userStore.logout(true)
       router.push('/login')
       return Promise.reject(new Error('登录已过期，请重新登录'))

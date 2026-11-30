@@ -42,7 +42,6 @@ func isOfficialClientName(name string) bool {
 	return false
 }
 
-
 func deviceStr(v *string) string {
 	if v == nil {
 		return ""
@@ -432,16 +431,16 @@ const maxNotifyBatchUsers = 1000
 const defaultUpgradeSubject = "建议升级到官方客户端 Mclash"
 
 type notifyUpgradeRequest struct {
-	Dim      string   `json:"dim"`
-	Key      string   `json:"key"`
-	Official string   `json:"official"`
-	Days     string   `json:"days"`
-	Q        string   `json:"q"`
-	UserIDs  []uint   `json:"user_ids"`
-	Subject  string   `json:"subject"`
-	Content  string   `json:"content"`
-	DryRun   *bool    `json:"dry_run"`
-	Note     string   `json:"note"`
+	Dim      string `json:"dim"`
+	Key      string `json:"key"`
+	Official string `json:"official"`
+	Days     string `json:"days"`
+	Q        string `json:"q"`
+	UserIDs  []uint `json:"user_ids"`
+	Subject  string `json:"subject"`
+	Content  string `json:"content"`
+	DryRun   *bool  `json:"dry_run"`
+	Note     string `json:"note"`
 }
 
 // deviceUsageTargetUserIDs 按筛选条件取需要提醒的用户（去重）
@@ -641,7 +640,7 @@ func buildUpgradeNoticeHTML(name, client, baseURL, note string) string {
 			return ""
 		}
 		return fmt.Sprintf(
-			`<a href="%s" style="display:inline-block;padding:12px 26px;margin:6px 10px 6px 0;background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);color:#ffffff;text-decoration:none;border-radius:25px;font-size:14px;font-weight:600;">%s</a>`,
+			`<a href="%s" style="display:inline-block;padding:12px 26px;margin:6px 10px 6px 0;background:linear-gradient(135deg,#667eea 0%%,#764ba2 100%%);color:#ffffff;text-decoration:none;border-radius:25px;font-size:14px;font-weight:600;">%s</a>`,
 			url, label)
 	}
 	row := func(label, url, hint string) string {

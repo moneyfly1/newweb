@@ -35,15 +35,7 @@
 
       <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机固定在底部标签栏上方）
            注意：后端没有套餐批量接口，这里的批量启用/禁用沿用原实现（逐条调用 updatePackage） -->
-      <BatchSelectBar
-        :total="selection.total.value"
-        :selected-count="selection.count.value"
-        :all-selected="selection.allSelected.value"
-        :indeterminate="selection.indeterminate.value"
-        label="个套餐"
-        @toggle-all="selection.toggleAll"
-        @clear="selection.clear"
-      >
+      <BatchSelectBar :selection="selection" label="个套餐">
         <n-button size="small" type="success" :disabled="!selection.count.value" @click="handleBatchEnable">批量启用</n-button>
         <n-button size="small" type="warning" :disabled="!selection.count.value" @click="handleBatchDisable">批量禁用</n-button>
       </BatchSelectBar>
@@ -104,13 +96,12 @@
           </n-spin>
         </template>
 
-        <n-pagination
+        <list-pagination
           v-model:page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :item-count="pagination.itemCount"
           :page-sizes="[10, 20, 50, 100]"
           show-size-picker
-          style="margin-top: 16px; justify-content: flex-end"
           @update:page="handlePageChange"
           @update:page-size="handlePageSizeChange"
         />
@@ -206,12 +197,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, h, onActivated, onMounted, computed } from 'vue'
+import { ref, reactive, h, computed } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { NButton, NTag, NSpace, NIcon, NSpin, useMessage, useDialog } from 'naive-ui'
 import { AddOutline } from '@vicons/ionicons5'
 import { listAdminPackages, createPackage, updatePackage, deletePackage } from '@/api/admin'
 import { useTable } from '@/composables/useTable'
 import { useBatchSelection } from '@/composables/useBatchSelection'
+import { useBatchToggle } from '@/composables/useBatchToggle'
 import BatchSelectBar from '@/components/BatchSelectBar.vue'
 import { usePullRefresh } from '@/composables/usePullRefresh'
 import { useAppStore } from '@/stores/app'
@@ -473,63 +467,20 @@ const handleDelete = (row) => {
   })
 }
 
-// 后端没有套餐批量接口：批量启/禁用沿用的是逐条调用 updatePackage 的既有实现，
-// 只是把入口换成统一的批量选择（selection.selectedRows），不做假接口。
-const handleBatchEnable = async () => {
-  const targets = selection.selectedRows.value
-  if (targets.length === 0) return
-  try {
-    await Promise.all(targets.map((pkg) => updatePackage(pkg.id, { ...pkg, is_active: true })))
-    message.success('批量启用成功')
-    selection.clear()
-    fetchPackages()
-  } catch { message.error('批量启用失败') }
-}
-
-const handleBatchDisable = async () => {
-  const targets = selection.selectedRows.value
-  if (targets.length === 0) return
-  try {
-    await Promise.all(targets.map((pkg) => updatePackage(pkg.id, { ...pkg, is_active: false })))
-    message.success('批量禁用成功')
-    selection.clear()
-    fetchPackages()
-  } catch { message.error('批量禁用失败') }
-}
-
-onMounted(() => {
-  fetchPackages()
+// 后端没有套餐批量接口：批量启/禁用沿用逐条调用 updatePackage 的既有实现，
+// 入口与公告/优惠券统一为 composables/useBatchToggle.ts。
+const { enable: handleBatchEnable, disable: handleBatchDisable } = useBatchToggle({
+  selection,
+  update: (pkg, active) => updatePackage(pkg.id, { ...pkg, is_active: active }),
+  reload: fetchPackages,
 })
 
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  fetchPackages()
-})
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(fetchPackages)
 </script>
 
 <style scoped>
 
-.pull-indicator {
-  position: fixed;
-  top: 0;
-  left: 50%;
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 96px;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: var(--bg-color, #fff);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-  font-size: 12px;
-  color: var(--text-color-secondary, #666);
-  transition: transform 0.15s ease;
-}
-.fade-enter-active, .fade-leave-active { transition: opacity 0.2s; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
 .page-card {
   border-radius: 8px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);

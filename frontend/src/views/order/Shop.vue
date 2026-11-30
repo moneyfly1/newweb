@@ -82,7 +82,7 @@
                 </div>
               </div>
               <div class="pkg-foot">
-                <n-button type="primary" size="large" block strong :loading="customOrdering" @click.stop="handleCustomBuy">
+                <n-button type="primary" size="large" block strong @click.stop="handleCustomBuy">
                   立即购买
                 </n-button>
               </div>
@@ -95,7 +95,6 @@
       <n-alert type="info" :bordered="false" class="trust-block">
         <div class="trust-title">购买须知</div>
         <div class="trust-text">支付即代表同意《服务条款》与《隐私政策》。</div>
-        <div class="trust-text">退款政策：购买后 7 天内未激活可联系客服申请退款，已激活订单不支持退款。</div>
         <div class="trust-text" v-if="supportContactText">{{ supportContactText }}</div>
         <n-space :size="12" wrap class="trust-links">
           <n-button text type="primary" size="small" @click="router.push('/terms')">《服务条款》</n-button>
@@ -114,24 +113,28 @@
       :height="drawerHeight"
       show-footer
       :loading="paying"
+      confirm-text="去支付"
       @confirm="handlePay"
-      @cancel="showPaymentModal = false"
+      @cancel="closePaymentDrawer"
     >
       <n-space vertical :size="16" class="purchase-drawer-content">
         <n-descriptions :column="1" bordered>
           <n-descriptions-item label="套餐名称">{{ selectedPackage?.name }}</n-descriptions-item>
           <n-descriptions-item label="有效期">{{ selectedPackage?.duration_days }} 天</n-descriptions-item>
-          <n-descriptions-item label="原价">¥{{ formatAmount(orderInfo?.amount) }}</n-descriptions-item>
-          <n-descriptions-item v-if="couponInfo" label="优惠">
-            <span style="color: var(--danger-color);">-{{ formatCurrency(orderInfo?.amount - orderInfo?.final_amount) }}</span>
+          <n-descriptions-item label="原价">¥{{ formatAmount(displayOriginalAmount) }}</n-descriptions-item>
+          <n-descriptions-item v-if="couponInfo && orderInfo" label="优惠">
+            <span style="color: var(--danger-color);">-{{ formatCurrency((orderInfo?.amount || 0) - (orderInfo?.final_amount || 0)) }}</span>
           </n-descriptions-item>
           <n-descriptions-item label="账户余额">
-            <span :style="{ color: userBalance >= (orderInfo?.final_amount || 0) ? 'var(--success-color)' : 'var(--danger-color)' }">
+            <span :style="{ color: userBalance >= finalPayAmount ? 'var(--success-color)' : 'var(--danger-color)' }">
               {{ formatCurrency(userBalance) }}
             </span>
           </n-descriptions-item>
           <n-descriptions-item label="实付金额">
-            <span style="color: var(--success-color); font-size: 20px; font-weight: bold;">¥{{ formatAmount(orderInfo?.final_amount) }}</span>
+            <span style="color: var(--success-color); font-size: 20px; font-weight: bold;">¥{{ formatAmount(finalPayAmount) }}</span>
+          </n-descriptions-item>
+          <n-descriptions-item v-if="!orderInfo" label="说明">
+            <span style="color: var(--text-color-secondary); font-size: 12px;">金额为预估，点击「去支付」后以服务端订单金额为准</span>
           </n-descriptions-item>
           <n-descriptions-item v-if="useBalanceDeduct && paymentMethod !== 'balance'" label="余额抵扣">
             <span style="color: var(--success-color);">-{{ formatCurrency(balanceDeductAmount) }}</span>
@@ -144,8 +147,8 @@
         <!-- Coupon Input -->
         <div class="modal-coupon">
           <div class="coupon-group">
-            <n-input v-model:value="couponCode" placeholder="输入优惠码（可选）" :disabled="verifying" size="small" />
-            <n-button class="coupon-verify-btn" type="primary" size="small" :loading="verifying" @click="handleVerifyCoupon" ghost>验证</n-button>
+            <n-input v-model:value="couponCode" placeholder="输入优惠码（可选）" :disabled="verifying || selectedIsCustom" size="small" />
+            <n-button class="coupon-verify-btn" type="primary" size="small" :loading="verifying" :disabled="selectedIsCustom" @click="handleVerifyCoupon" ghost>验证</n-button>
           </div>
           <n-alert v-if="couponInfo" type="success" :bordered="false" style="margin-top: 8px;" size="small">
             优惠码有效：{{ couponInfo.name || couponInfo.description || couponInfo.code }}
@@ -155,174 +158,85 @@
         <!-- Payment Method -->
         <div class="payment-method">
           <div class="pm-label">支付方式</div>
-          <div class="pm-card-grid">
-            <div
-              v-if="balanceEnabled"
-              class="pm-card"
-              :class="{ selected: paymentMethod === 'balance', disabled: userBalance <= 0 }"
-              :style="{ '--pm-brand': pmMeta('balance').brand }"
-              role="radio"
-              :aria-checked="paymentMethod === 'balance'"
-              tabindex="0"
-              @click="handleSelectPayment('balance')"
-              @keydown.enter="handleSelectPayment('balance')"
-            >
-              <div class="pm-card-icon">{{ pmMeta('balance').icon }}</div>
-              <div class="pm-card-body">
-                <span class="pm-card-name">{{ pmMeta('balance').label }}</span>
-                <span class="pm-card-desc">
-                  余额 {{ formatCurrency(userBalance) }}
-                  <span v-if="!canFullBalance && userBalance > 0" class="pm-insufficient">· 余额不足</span>
-                </span>
+          <PaymentMethodPicker
+            v-model="paymentMethod"
+            :methods="paymentMethods"
+            :balance-enabled="balanceEnabled"
+            :balance="userBalance"
+            :amount="finalPayAmount"
+          >
+            <template #deduct>
+              <n-checkbox v-model:checked="useBalanceDeduct">
+                使用余额抵扣 {{ formatCurrency(Math.min(userBalance, finalPayAmount)) }}
+              </n-checkbox>
+              <div v-if="useBalanceDeduct" style="margin-top: 4px; font-size: 13px; color: var(--text-color-secondary);">
+                余额抵扣：{{ formatCurrency(balanceDeductAmount) }}，还需支付：<span style="color: var(--danger-color); font-weight: 600;">{{ formatCurrency(remainingAmount) }}</span>
               </div>
-              <span class="pm-check"></span>
-            </div>
-            <div
-              v-for="pm in paymentMethods"
-              :key="pm.id"
-              class="pm-card"
-              :class="{ selected: paymentMethod === 'pm_' + pm.id }"
-              :style="{ '--pm-brand': pmMeta(pm.pay_type).brand }"
-              role="radio"
-              :aria-checked="paymentMethod === 'pm_' + pm.id"
-              tabindex="0"
-              @click="handleSelectPayment('pm_' + pm.id)"
-              @keydown.enter="handleSelectPayment('pm_' + pm.id)"
-            >
-              <div class="pm-card-icon">{{ pmMeta(pm.pay_type).icon }}</div>
-              <div class="pm-card-body">
-                <span class="pm-card-name">{{ pmMeta(pm.pay_type).label }}</span>
-                <span class="pm-card-desc">{{ pmMeta(pm.pay_type).desc }}</span>
-              </div>
-              <span class="pm-check"></span>
-            </div>
-          </div>
-          <div v-if="paymentMethod !== 'balance' && userBalance > 0 && balanceEnabled" style="margin-top: 8px;">
-            <n-checkbox v-model:checked="useBalanceDeduct">
-              使用余额抵扣 {{ formatCurrency(Math.min(userBalance, finalPayAmount)) }}
-            </n-checkbox>
-            <div v-if="useBalanceDeduct" style="margin-top: 4px; font-size: 13px; color: var(--text-color-secondary);">
-              余额抵扣：{{ formatCurrency(balanceDeductAmount) }}，还需支付：<span style="color: var(--danger-color); font-weight: 600;">{{ formatCurrency(remainingAmount) }}</span>
-            </div>
-          </div>
+            </template>
+          </PaymentMethodPicker>
         </div>
       </n-space>
     </common-drawer>
 
     <!-- QR Code Payment Drawer -->
-    <common-drawer
+    <PaymentQrDrawer
       v-model:show="showQrModal"
-      title="扫码支付"
-      :width="400"
+      :pay-url="qrUrl"
+      :pay-type="qrPayType"
+      :polling="pollingStatus"
       :placement="drawerPlacement"
       :height="drawerHeight"
-      :mask-closable="false"
-      show-footer
-      :show-confirm="false"
-      cancel-text="取消支付"
-      @cancel="showQrModal = false"
+      hint="支付成功后系统会自动确认并跳转，若未更新请前往订单页手动刷新"
       @after-leave="stopPolling"
-    >
-      <div v-if="isMobile" class="mobile-pay-panel">
-        <p style="margin-bottom: 16px; color: var(--text-color-secondary);">请点击下方按钮完成支付</p>
-        <n-button type="primary" size="large" block tag="a" :href="mobilePayUrl" target="_blank">
-          打开支付App付款
-        </n-button>
-        <p style="margin-top: 16px; color: var(--text-color-secondary); font-size: 13px;">支付完成后请返回此页面</p>
-        <n-spin v-if="pollingStatus" size="small" style="margin-top: 8px;" />
-      </div>
-      <div v-else class="desktop-pay-panel">
-        <p style="margin-bottom: 16px; color: var(--text-color-secondary);">请使用支付宝扫描下方二维码完成支付</p>
-        <canvas ref="qrCanvas" style="margin: 0 auto;"></canvas>
-        <p style="margin-top: 16px; color: var(--text-color-secondary); font-size: 13px;">支付成功后系统会自动确认并跳转，若未更新请前往订单页手动刷新</p>
-        <n-spin v-if="pollingStatus" size="small" style="margin-top: 8px;" />
-      </div>
-    </common-drawer>
+    />
 
     <!-- Crypto Payment Drawer -->
-    <common-drawer
+    <PaymentCryptoDrawer
       v-model:show="showCryptoModal"
-      title="加密货币支付"
-      :width="480"
+      :info="cryptoInfo"
+      :polling="pollingStatus"
       :placement="drawerPlacement"
       :height="drawerHeight"
-      :mask-closable="false"
-      show-footer
-      confirm-text="我已转账"
+      hint="请务必确认网络和币种正确，转账错误无法找回。转账完成后请点击「我已转账」，管理员确认到账后将为您开通服务。"
       @confirm="handleCryptoTransferred"
-      @cancel="showCryptoModal = false"
       @after-leave="stopPolling"
-    >
-      <div v-if="cryptoInfo" class="crypto-panel">
-        <p style="margin-bottom: 16px; color: var(--text-color-secondary);">请转账以下金额到指定钱包地址</p>
-        <n-descriptions :column="1" bordered size="small" style="text-align: left;">
-          <n-descriptions-item label="网络">{{ cryptoInfo.network }}</n-descriptions-item>
-          <n-descriptions-item label="币种">{{ cryptoInfo.currency }}</n-descriptions-item>
-          <n-descriptions-item label="转账金额">
-            <span style="color: var(--danger-color); font-size: 18px; font-weight: bold;">{{ cryptoInfo.amount_usdt }} {{ cryptoInfo.currency }}</span>
-          </n-descriptions-item>
-          <n-descriptions-item label="收款地址">
-            <div style="word-break: break-all; font-family: monospace; font-size: 13px;">{{ cryptoInfo.wallet_address }}</div>
-          </n-descriptions-item>
-        </n-descriptions>
-        <div style="margin-top: 16px;">
-          <canvas ref="cryptoQrCanvas" style="margin: 0 auto;"></canvas>
-        </div>
-        <n-alert type="warning" :bordered="false" style="margin-top: 12px; text-align: left;" size="small">
-          请务必确认网络和币种正确，转账错误无法找回。转账完成后请点击下方按钮，管理员将在确认到账后为您开通服务。
-        </n-alert>
-        <n-spin v-if="pollingStatus" size="small" style="margin-top: 8px;" />
-      </div>
-    </common-drawer>
+    />
 
     <!-- CodePay Page Payment Drawer -->
-    <common-drawer
+    <PaymentCodepayDrawer
       v-model:show="showCodepayModal"
-      title="码支付"
-      :width="500"
+      :pay-url="codepayUrl"
+      :polling="pollingStatus"
       :placement="drawerPlacement"
       :height="drawerHeight"
-      :mask-closable="false"
-      show-footer
-      :show-confirm="false"
-      cancel-text="取消支付"
-      @cancel="showCodepayModal = false"
+      hint="支付完成后系统会自动确认并跳转，若未更新请前往订单页手动刷新"
       @after-leave="stopPolling"
-    >
-      <div class="codepay-window-container" style="text-align: center; padding: 24px 0;">
-        <p style="margin-bottom: 20px; color: var(--text-color-secondary); font-size: 15px;">请在新打开的页面中完成支付</p>
-        <n-button type="primary" size="large" @click="openCodepayWindow">
-          打开支付页面
-        </n-button>
-        <p style="margin-top: 20px; color: var(--text-color-secondary); font-size: 13px;">
-          如果页面被浏览器拦截，请允许弹出窗口
-        </p>
-        <p style="margin-top: 16px; color: var(--text-color-secondary); font-size: 13px;">
-          支付完成后系统会自动确认并跳转，若未更新请前往订单页手动刷新
-        </p>
-        <n-spin v-if="pollingStatus" size="small" style="margin-top: 12px;" />
-      </div>
-    </common-drawer>
+    />
+
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick, onUnmounted, onActivated, onDeactivated, watch, computed } from 'vue'
+import { ref, onMounted, onUnmounted, onActivated, onDeactivated, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
-import QRCode from 'qrcode'
 import {
   TimeOutline, PhonePortraitOutline, CheckmarkCircleOutline
 } from '@vicons/ionicons5'
 import { listPackages, verifyCoupon, getPaymentMethods, getPublicConfig } from '@/api/common'
-import { createOrder, payOrder, createPayment, getOrderStatus, createCustomOrder } from '@/api/order'
+import { createOrder, payOrder, createPayment, getOrderStatus, createCustomOrder, cancelOrder } from '@/api/order'
 import { getDashboardInfo } from '@/api/user'
-import { safeRedirect } from '@/utils/security'
-import { isQrCodeUrl, isCodepayPayType, isCodepayPageUrl } from '@/utils/payment'
+import { isCodepayPayType, getPayMethodMeta } from '@/utils/payment'
 import { formatAmount, formatCurrency } from '@/utils/amount'
 import { getErrorMessage, silentCatch } from '@/utils/error'
 import CommonDrawer from '@/components/CommonDrawer.vue'
+import PaymentQrDrawer from '@/components/PaymentQrDrawer.vue'
+import PaymentCodepayDrawer from '@/components/PaymentCodepayDrawer.vue'
+import PaymentCryptoDrawer from '@/components/PaymentCryptoDrawer.vue'
+import PaymentMethodPicker from '@/components/PaymentMethodPicker.vue'
 import { useAppStore } from '@/stores/app'
+import { usePolling } from '@/composables/usePolling'
+import { usePaymentFlow } from '@/composables/usePaymentFlow'
 
 const router = useRouter()
 const message = useMessage()
@@ -352,19 +266,17 @@ const paying = ref(false)
 const paymentMethod = ref('balance')
 const paymentMethods = ref<any[]>([])
 const balanceEnabled = ref(true)
-const showQrModal = ref(false)
-const qrCanvas = ref<HTMLCanvasElement | null>(null)
-const cryptoQrCanvas = ref<HTMLCanvasElement | null>(null)
-const pollingStatus = ref(false)
-const buyingId = ref<number | null>(null)
 const userBalance = ref<number>(0)
 const useBalanceDeduct = ref(false)
-const isMobile = ref(window.innerWidth <= 767)
-const mobilePayUrl = ref('')
-let pollTimer: ReturnType<typeof setInterval> | null = null
+/** 正在创建订单（防重复点击「去支付」产生重复订单） */
+const creatingOrder = ref(false)
+/** 本次确认流程是否已经发起过支付（用于关闭抽屉时决定要不要取消未支付订单） */
+const paymentStarted = ref(false)
+/** 当前选中的是「自定义套餐」（下单接口不同） */
+const selectedIsCustom = ref(false)
+const customOrderPayload = ref<{ devices: number; months: number } | null>(null)
+/** 当前轮询的订单号（keep-alive 离开/回来时用于续传） */
 const currentPollOrderNo = ref<string | null>(null)
-let pollAttempts = 0
-const maxPollAttempts = 20
 
 // Custom package
 const customEnabled = ref(false)
@@ -375,8 +287,6 @@ const customMinMonths = ref(6)
 const customDiscountTiers = ref<{ months: number; discount: number }[]>([])
 const customDevices = ref(5)
 const customMonths = ref(12)
-const customCouponCode = ref('')
-const customOrdering = ref(false)
 
 const customBasePrice = computed(() => {
   return Math.round(customPricePerDeviceYear.value * customDevices.value * (customMonths.value / 12) * 100) / 100
@@ -398,8 +308,16 @@ const customMonthOptions = computed(() => {
   }))
 })
 
-const finalPayAmount = computed(() => orderInfo.value?.final_amount || 0)
-const canFullBalance = computed(() => userBalance.value >= finalPayAmount.value)
+// 未下单前展示预估金额（优惠码在提交订单时才由服务端结算），下单后以订单金额为准
+const displayOriginalAmount = computed(() => {
+  if (orderInfo.value?.amount != null) return orderInfo.value.amount
+  if (selectedIsCustom.value) return customFinalPrice.value
+  return selectedPackage.value?.price ?? 0
+})
+const finalPayAmount = computed(() => {
+  if (orderInfo.value?.final_amount != null) return orderInfo.value.final_amount
+  return displayOriginalAmount.value
+})
 const balanceDeductAmount = computed(() => {
   if (paymentMethod.value === 'balance') return finalPayAmount.value
   if (useBalanceDeduct.value) return Math.min(userBalance.value, finalPayAmount.value)
@@ -422,10 +340,14 @@ const supportContactText = computed(() => {
 })
 
 
+let packagesSeq = 0
+
 const loadPackages = async () => {
+  const seq = ++packagesSeq
   loading.value = true
   try {
     const [pkgRes, pmRes, cfgRes] = await Promise.all([listPackages(), getPaymentMethods(), getPublicConfig()])
+    if (seq !== packagesSeq) return
     packages.value = pkgRes.data || []
     const pmData = pmRes.data || {}
     paymentMethods.value = pmData.methods || []
@@ -452,8 +374,10 @@ const loadPackages = async () => {
     customDevices.value = Math.max(customMinDevices.value, Math.min(customDevices.value, customMaxDevices.value))
     customMonths.value = Math.max(customMinMonths.value, customMonths.value)
   } catch (e: any) {
-    message.error(getErrorMessage(e, '加载套餐失败'))
-  } finally { loading.value = false }
+    if (seq === packagesSeq) message.error(getErrorMessage(e, '加载套餐失败'))
+  } finally {
+    if (seq === packagesSeq) loading.value = false
+  }
 }
 
 const fetchUserBalance = async () => {
@@ -465,32 +389,8 @@ const fetchUserBalance = async () => {
   }
 }
 
-interface PmMeta { payType: string; label: string; brand: string; icon: string; desc: string }
-// 支付方式品牌元数据：品牌色 + CSS 绘制图标字母 + 主文案（纯展示层，不改变支付逻辑）
-const pmMetaList: PmMeta[] = [
-  { payType: 'balance', label: '余额支付', brand: 'var(--primary-color)', icon: '余', desc: '账户余额直接抵扣' },
-  { payType: 'alipay', label: '支付宝', brand: '#1677ff', icon: '支', desc: '扫码或跳转支付' },
-  { payType: 'wxpay', label: '微信支付', brand: '#07c160', icon: '微', desc: '扫码或跳转支付' },
-  { payType: 'qqpay', label: 'QQ 支付', brand: '#12b7f5', icon: 'Q', desc: '扫码或跳转支付' },
-  { payType: 'stripe', label: 'Stripe', brand: '#635bff', icon: 'S', desc: '国际信用卡支付' },
-  { payType: 'crypto', label: '加密货币 (USDT)', brand: '#f7931a', icon: '₮', desc: '链上转账' },
-  { payType: 'codepay', label: '码支付', brand: '#7c3aed', icon: '码', desc: '扫码或跳转支付' },
-  { payType: 'codepay_alipay', label: '码支付-支付宝', brand: '#7c3aed', icon: '码', desc: '扫码或跳转支付' },
-  { payType: 'codepay_wxpay', label: '码支付-微信', brand: '#7c3aed', icon: '码', desc: '扫码或跳转支付' },
-]
-const pmMeta = (payType: string): PmMeta =>
-  pmMetaList.find(m => m.payType === payType) || {
-    payType, label: payType, brand: 'var(--primary-color)',
-    icon: (payType[0] || '?').toUpperCase(), desc: '在线支付',
-  }
-
-const handleSelectPayment = (value: string) => {
-  if (value === 'balance' && userBalance.value <= 0) {
-    message.warning('余额不足，请先充值')
-    return
-  }
-  paymentMethod.value = value
-}
+// 支付方式品牌元数据统一在 utils/payment.ts（Shop/订单页共用同一份）
+const pmMeta = getPayMethodMeta
 
 const isCodepayPaymentMethod = () => {
   if (!paymentMethod.value.startsWith('pm_')) return false
@@ -507,64 +407,140 @@ const parseFeatures = (features: any): string[] => {
 
 const handleVerifyCoupon = async () => {
   if (!couponCode.value.trim()) { message.warning('请输入优惠码'); return }
+  if (selectedIsCustom.value) { message.warning('自定义套餐暂不支持优惠码'); return }
   verifying.value = true
   try {
-    const res = await verifyCoupon({ code: couponCode.value, package_id: selectedPackage.value?.id || 0 })
+    const res = await verifyCoupon({ code: couponCode.value.trim(), package_id: selectedPackage.value?.id || 0 })
     couponInfo.value = res.data
-    message.success('优惠码验证成功')
-    // Re-create order with coupon
-    if (selectedPackage.value) {
-      const payload: any = { package_id: selectedPackage.value.id }
-      if (couponCode.value.trim()) payload.coupon_code = couponCode.value
-      const orderRes = await createOrder(payload)
-      orderInfo.value = orderRes.data
-    }
+    // 只做校验：旧的未支付订单作废（金额会随优惠码变化），不在这里创建新订单，
+    // 订单统一在点「去支付」时创建（避免验证优惠码就多出一条 pending 订单）。
+    const staleOrderNo = orderInfo.value?.order_no
+    if (staleOrderNo && !paymentStarted.value) cancelOrder(staleOrderNo).catch(() => {})
+    orderInfo.value = null
+    message.success('优惠码验证成功，将随订单一起生效')
   } catch (e: any) {
     message.error(getErrorMessage(e, '优惠码无效'))
     couponInfo.value = null
   } finally { verifying.value = false }
 }
 
-const handleCustomBuy = async () => {
+const handleCustomBuy = () => {
+  if (paying.value) return
   if (customDevices.value <= 0 || customMonths.value <= 0) {
     message.warning('设备数和月数必须大于0')
     return
   }
-  customOrdering.value = true
-  try {
-    const payload: any = { devices: customDevices.value, months: customMonths.value }
-    if (customCouponCode.value.trim()) payload.coupon_code = customCouponCode.value
-    const res = await createCustomOrder(payload)
-    orderInfo.value = res.data
-    // 计算准确的天数：使用月份转换为天数的更准确方式
-    // 1个月约30.44天，12个月约365天
-    const durationDays = Math.round(customMonths.value * 30.44)
-    selectedPackage.value = { name: `自定义套餐 (${customDevices.value}设备/${customMonths.value}月)`, duration_days: durationDays }
-    showPaymentModal.value = true
-  } catch (e: any) {
-    message.error(getErrorMessage(e, '创建订单失败'))
-  } finally { customOrdering.value = false }
+  selectedIsCustom.value = true
+  customOrderPayload.value = { devices: customDevices.value, months: customMonths.value }
+  // 1个月约30.44天，12个月约365天（仅用于展示有效期，真实到期时间由服务端计算）
+  const durationDays = Math.round(customMonths.value * 30.44)
+  selectedPackage.value = { name: `自定义套餐 (${customDevices.value}设备/${customMonths.value}月)`, duration_days: durationDays }
+  orderInfo.value = null
+  couponInfo.value = null
+  paymentStarted.value = false
+  showPaymentModal.value = true
 }
 
-const handleBuy = async (pkg: any) => {
+/**
+ * 点击套餐卡：只打开确认抽屉，不创建订单。
+ * 旧实现点一下就 createOrder —— 用户浏览 5 个套餐就会留下 5 条 pending 订单；
+ * 现在订单统一在点「去支付」时创建（见 ensureOrder）。
+ */
+const handleBuy = (pkg: any) => {
+  if (paying.value) return
+  selectedIsCustom.value = false
+  customOrderPayload.value = null
   selectedPackage.value = pkg
-  buyingId.value = pkg.id
+  orderInfo.value = null
+  couponInfo.value = null
+  paymentStarted.value = false
+  showPaymentModal.value = true
+}
+
+/** 真正下单：一次确认流程只创建一单（orderInfo 已有则复用，防重复下单） */
+const ensureOrder = async () => {
+  if (orderInfo.value?.order_no) return orderInfo.value
+  if (creatingOrder.value) throw new Error('订单创建中，请稍候')
+  creatingOrder.value = true
   try {
-    const payload: any = { package_id: pkg.id }
-    if (couponCode.value.trim()) payload.coupon_code = couponCode.value
-    const res = await createOrder(payload)
-    orderInfo.value = res.data
-    // 优惠码一次性使用：下单成功后清空，避免残留带入下一次购买
+    let created: any
+    if (selectedIsCustom.value) {
+      const payload: any = {
+        devices: customOrderPayload.value?.devices ?? customDevices.value,
+        months: customOrderPayload.value?.months ?? customMonths.value,
+      }
+      if (couponCode.value.trim()) payload.coupon_code = couponCode.value.trim()
+      const res = await createCustomOrder(payload)
+      created = res.data
+    } else {
+      if (!selectedPackage.value?.id) throw new Error('请先选择套餐')
+      const payload: any = { package_id: selectedPackage.value.id }
+      if (couponCode.value.trim()) payload.coupon_code = couponCode.value.trim()
+      const res = await createOrder(payload)
+      created = res.data
+    }
+    orderInfo.value = created
+    // 优惠码一次性使用：下单后清空，避免残留带入下一次购买
     couponCode.value = ''
     couponInfo.value = null
-    showPaymentModal.value = true
-  } catch (e: any) {
-    message.error(getErrorMessage(e, '创建订单失败'))
-  } finally { buyingId.value = null }
+    return created
+  } finally {
+    creatingOrder.value = false
+  }
 }
+
+/** 关闭确认抽屉时：还没发起支付的订单主动取消，避免留下 pending 订单 */
+const cleanupUnpaidOrder = () => {
+  if (paymentStarted.value) {
+    paymentStarted.value = false
+    orderInfo.value = null
+    return
+  }
+  const orderNo = orderInfo.value?.order_no
+  orderInfo.value = null
+  couponInfo.value = null
+  if (orderNo) cancelOrder(orderNo).catch(() => {})
+}
+
+const closePaymentDrawer = () => {
+  showPaymentModal.value = false
+}
+
+// 抽屉无论从哪个入口关闭（X / 取消 / 支付完成），都做一次未支付订单清理
+watch(showPaymentModal, (visible) => {
+  if (!visible) cleanupUnpaidOrder()
+})
 
 const goToPurchaseSuccess = (orderNo: string) => {
   router.push({ name: 'PaymentReturn', query: { order_no: orderNo, source: 'purchase', redirect: 'dashboard' } })
+}
+
+// 轮询统一走 composables/usePolling（递归 setTimeout + 序号守卫 + 网络抖动容错）
+const { polling: pollingStatus, start: startPoll, stop: stopPolling } = usePolling({
+  interval: 3000,
+  maxAttempts: 20,
+  fetcher: async () => {
+    const orderNo = currentPollOrderNo.value
+    if (!orderNo) return false
+    const res = await getOrderStatus(orderNo)
+    return res.data?.status === 'paid'
+  },
+  onSuccess: async () => {
+    const orderNo = currentPollOrderNo.value
+    showQrModal.value = false
+    showCodepayModal.value = false
+    paymentStarted.value = true
+    orderInfo.value = null
+    await fetchUserBalance()
+    if (orderNo) goToPurchaseSuccess(orderNo)
+  },
+  onTimeout: () => message.warning('支付结果确认超时，请前往订单页手动刷新查看'),
+  onError: () => message.warning('支付结果确认超时，请前往订单页手动刷新查看'),
+})
+
+const startPolling = (orderNo: string) => {
+  currentPollOrderNo.value = orderNo
+  startPoll()
 }
 
 // keep-alive 缓存：离开页面时停掉支付轮询，回来若还该轮询再接着轮询。
@@ -582,154 +558,81 @@ onActivated(() => {
   }
 })
 
-const startPolling = (orderNo: string) => {
-  currentPollOrderNo.value = orderNo
-  stopPolling()
-  pollAttempts = 0
-  pollingStatus.value = true
-  // 递归 setTimeout 代替 setInterval：上一次请求完成后间隔 3s 再发起下一次，
-  // 避免慢请求（最长 15s 超时）与 3s 定时器重叠导致并发轮询
-  const pollOnce = async () => {
-    if (!pollingStatus.value) return
-    pollAttempts += 1
-    try {
-      const res = await getOrderStatus(orderNo)
-      if (res.data?.status === 'paid') {
-        stopPolling()
-        showQrModal.value = false
-        showCodepayModal.value = false
-        await fetchUserBalance()
-        goToPurchaseSuccess(orderNo)
-        return
-      }
-      if (pollAttempts >= maxPollAttempts) {
-        stopPolling()
-        message.warning('支付结果确认超时，请前往订单页手动刷新查看')
-        return
-      }
-    } catch {
-      if (pollAttempts >= maxPollAttempts) {
-        stopPolling()
-        message.warning('支付结果确认超时，请前往订单页手动刷新查看')
-        return
-      }
-    }
-    if (pollingStatus.value) {
-      pollTimer = setTimeout(pollOnce, 3000)
-    }
-  }
-  pollTimer = setTimeout(pollOnce, 3000)
-}
-
-const stopPolling = () => {
-  pollingStatus.value = false
-  if (pollTimer) {
-    clearTimeout(pollTimer)
-    pollTimer = null
-  }
-}
-
-const showCryptoModal = ref(false)
-const cryptoInfo = ref<any>(null)
-const cryptoOrderNo = ref('')
-const showCodepayModal = ref(false)
-const codepayUrl = ref('')
-
-const openCodepayWindow = () => {
-  if (codepayUrl.value) {
-    window.open(codepayUrl.value, '_blank', 'width=800,height=700,scrollbars=yes,resizable=yes')
-  }
-}
-
-const showCodepayPayment = async (payUrl: string, orderNo: string) => {
-  codepayUrl.value = payUrl
-  showCodepayModal.value = true
-  await nextTick()
-  openCodepayWindow()
-  startPolling(orderNo)
-}
-
-const showQrPayment = async (payUrl: string, orderNo: string) => {
-  if (isMobile.value) {
-    mobilePayUrl.value = payUrl
-    showQrModal.value = true
-  } else {
-    showQrModal.value = true
-    await nextTick()
-    if (qrCanvas.value) {
-      QRCode.toCanvas(qrCanvas.value, payUrl, { width: 240, margin: 2 })
-    }
-  }
-  startPolling(orderNo)
-}
+// 支付展示状态（二维码 / 码支付收银台 / 加密货币）统一由 usePaymentFlow 持有
+const {
+  showQr: showQrModal,
+  qrUrl,
+  qrPayType,
+  showCodepay: showCodepayModal,
+  codepayUrl,
+  showCrypto: showCryptoModal,
+  cryptoInfo,
+  openCrypto,
+  dispatch: dispatchPayment,
+} = usePaymentFlow()
 
 const handlePay = async () => {
-  if (!orderInfo.value) return
+  if (paying.value || creatingOrder.value) return
+  if (!selectedPackage.value) return
+  if (paymentMethod.value === 'balance' && userBalance.value < finalPayAmount.value) {
+    message.warning('账户余额不足，请先充值或选择在线支付')
+    return
+  }
   paying.value = true
   try {
+    // 订单在这里创建（整个确认流程只创建一次；重试支付复用同一订单）
+    const order = await ensureOrder()
     if (paymentMethod.value === 'balance') {
-      await payOrder(orderInfo.value.order_no, { payment_method: 'balance' })
+      await payOrder(order.order_no, { payment_method: 'balance' })
+      paymentStarted.value = true
+      orderInfo.value = null
       showPaymentModal.value = false
-      goToPurchaseSuccess(orderInfo.value.order_no)
-    } else if (paymentMethod.value.startsWith('pm_')) {
+      await fetchUserBalance()
+      goToPurchaseSuccess(order.order_no)
+      return
+    }
+    if (paymentMethod.value.startsWith('pm_')) {
       const pmId = parseInt(paymentMethod.value.replace('pm_', ''))
-      const paymentData: any = { order_id: orderInfo.value.id, payment_method_id: pmId, is_mobile: isMobile.value }
+      const paymentData: any = { order_id: order.id, payment_method_id: pmId, is_mobile: appStore.isMobile }
       if (useBalanceDeduct.value && balanceDeductAmount.value > 0) {
+        // 仅作抵扣意向：最终抵扣金额由服务端按当前余额重算（避免用页面缓存余额超扣）
         paymentData.use_balance = true
         paymentData.balance_amount = balanceDeductAmount.value
       }
       const res = await createPayment(paymentData)
       const data = res.data
+      paymentStarted.value = true
 
       // Crypto payment: show wallet info modal
       if (data?.pay_type === 'crypto' && data?.crypto_info) {
         showPaymentModal.value = false
-        cryptoInfo.value = data.crypto_info
-        cryptoOrderNo.value = data.order_no
-        showCryptoModal.value = true
-        startPolling(data.order_no)
+        openCrypto(data.crypto_info, () => startPolling(order.order_no))
         return
       }
 
       if (data?.payment_url) {
         showPaymentModal.value = false
-        const forceCodepayPopup = isCodepayPaymentMethod() || isCodepayPayType(data?.pay_type)
-
-        if (forceCodepayPopup && (data?.payment_mode === 'qrcode' || isQrCodeUrl(data.payment_url))) {
-          await showQrPayment(data.payment_url, orderInfo.value.order_no)
-        } else if (forceCodepayPopup || data?.payment_mode === 'page') {
-          await showCodepayPayment(data.payment_url, orderInfo.value.order_no)
-        } else if (data?.payment_mode === 'qrcode') {
-          await showQrPayment(data.payment_url, orderInfo.value.order_no)
-        } else if (data?.payment_mode === 'redirect') {
-          safeRedirect(data.payment_url, () => { window.open(data.payment_url, '_blank', 'noopener'); message.info('正在新窗口打开支付页面，请完成支付') })
-        } else if (isCodepayPageUrl(data.payment_url)) {
-          await showCodepayPayment(data.payment_url, orderInfo.value.order_no)
-        } else if (isQrCodeUrl(data.payment_url)) {
-          await showQrPayment(data.payment_url, orderInfo.value.order_no)
-        } else {
-          safeRedirect(data.payment_url, () => { window.open(data.payment_url, '_blank', 'noopener'); message.info('正在新窗口打开支付页面，请完成支付') })
-        }
+        dispatchPayment(
+          data.payment_url,
+          {
+            paymentMode: data?.payment_mode,
+            payType: data?.pay_type,
+            forceCodepayPopup: isCodepayPaymentMethod() || isCodepayPayType(data?.pay_type),
+          },
+          () => startPolling(order.order_no),
+        )
       } else {
         message.info('支付已创建，请等待处理')
         showPaymentModal.value = false
         router.push('/orders')
       }
+      return
     }
+    message.warning('请选择支付方式')
   } catch (e: any) {
     message.error(getErrorMessage(e, '支付失败'))
   } finally { paying.value = false }
 }
-
-// Render crypto wallet address as QR code when modal opens
-watch(showCryptoModal, async (val) => {
-  if (val && cryptoInfo.value?.wallet_address) {
-    await nextTick()
-    if (cryptoQrCanvas.value) {
-      QRCode.toCanvas(cryptoQrCanvas.value, cryptoInfo.value.wallet_address, { width: 200, margin: 2 })
-    }
-  }
-})
 
 const handleCryptoTransferred = () => {
   message.success('已记录，管理员确认到账后将为您开通服务')
@@ -816,54 +719,6 @@ onMounted(() => {
 .payment-method { padding: 4px 0; }
 .pm-label { font-size: 14px; font-weight: 500; margin-bottom: 8px; color: var(--text-color, #333); }
 
-/* 支付方式品牌卡片 */
-.pm-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.pm-card {
-  --pm-brand: var(--primary-color);
-  position: relative;
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 14px;
-  border: 2px solid var(--border-color, #e8e8e8);
-  border-radius: 12px;
-  background: var(--bg-color, #fff);
-  cursor: pointer;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-  min-width: 0;
-  outline: none;
-}
-.pm-card:hover { border-color: color-mix(in srgb, var(--pm-brand) 50%, var(--border-color)); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06); }
-.pm-card:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--pm-brand) 40%, transparent); }
-.pm-card.selected {
-  border-color: var(--pm-brand);
-  background: color-mix(in srgb, var(--pm-brand) 8%, var(--bg-color, #fff));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pm-brand) 25%, transparent);
-}
-.pm-card.disabled { opacity: 0.5; cursor: not-allowed; }
-.pm-card.disabled:hover { border-color: var(--border-color); box-shadow: none; }
-.pm-card-icon {
-  width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--pm-brand);
-  color: #fff; font-size: 18px; font-weight: 700;
-}
-.pm-card-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.pm-card-name { font-size: 14px; font-weight: 600; color: var(--text-color, #333); }
-.pm-card-desc { font-size: 12px; color: var(--text-color-secondary, #666); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pm-insufficient { color: var(--danger-color); font-weight: 600; }
-.pm-check {
-  flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 12px; color: transparent;
-  border: 2px solid var(--border-color, #ddd);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-.pm-card.selected .pm-check {
-  background: var(--pm-brand); border-color: var(--pm-brand); color: #fff;
-}
-.mobile-pay-panel,
-.desktop-pay-panel,
-.crypto-panel { text-align: center; }
-
 /* 购买须知：信任合规说明 */
 .trust-block { text-align: left; }
 .trust-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; color: var(--text-color, #333); }
@@ -948,21 +803,9 @@ onMounted(() => {
   .payment-method { padding: 0; }
   .pm-label { font-size: 14px; }
 
-  /* 支付方式：两列等宽网格，min-width: 0 防溢出（窄屏由下方 400px 断点转单列） */
-  .pm-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .pm-card { padding: 10px 12px; border-radius: 12px; min-height: 56px; }
-  .pm-card-icon { width: 36px; height: 36px; font-size: 16px; border-radius: 9px; }
-  .pm-card-name { font-size: 14px; }
-  .pm-card-desc { white-space: normal; line-height: 1.3; font-size: 12px; }
-
   /* 购买须知 */
   .trust-title { font-size: 15px; }
   .trust-text { font-size: 13px; line-height: 1.7; }
-  .mobile-pay-panel p, .desktop-pay-panel p, .crypto-panel p { font-size: 13px; }
 }
 
-/* 更窄的屏幕（≤400px，含 393px 的常见机型）：支付方式转单列，避免文字被压扁 */
-@media (max-width: 400px) {
-  .pm-card-grid { grid-template-columns: minmax(0, 1fr); }
-}
 </style>

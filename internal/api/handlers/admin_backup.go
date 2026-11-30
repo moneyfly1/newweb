@@ -177,8 +177,7 @@ func AdminRestoreGitHubBackup(c *gin.Context) {
 		Path        string `json:"path" binding:"required"`
 		DownloadURL string `json:"download_url" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 

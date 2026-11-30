@@ -50,12 +50,3 @@ func GetDashboardCache(key string, dest interface{}) bool {
 
 	return false
 }
-
-// ClearDashboardCache aggressively clears the cached entry
-func ClearDashboardCache(key string) {
-	r := database.GetRedis()
-	if r != nil {
-		r.Del(context.Background(), key)
-	}
-	// Memory cache will expire by TTL naturally, or we can just let it expire. We don't have a Delete in MemoryCache right now.
-}

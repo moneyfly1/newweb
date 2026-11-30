@@ -336,7 +336,7 @@ html {
   color: var(--n-text-color);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   .admin-page-shell {
     padding: 12px;
   }
@@ -560,7 +560,7 @@ html {
 .n-data-table .n-scrollbar-container::-webkit-scrollbar-track {
   background: transparent;
 }
-@media (min-width: 768px) {
+@media (min-width: 768px) and (pointer: fine) {
   .n-data-table .n-data-table-td,
   .n-data-table .n-data-table-th {
     padding-top: 9px;
@@ -586,3 +586,45 @@ html {
   border: 0;
   box-shadow: none;
 }
+
+/* ============================================================
+   后台日志查看器（系统设置 GitHub 同步日志 / 配置更新日志共用）
+   ------------------------------------------------------------
+   原先这两页 scoped 样式各写了一份（34 行 ×2），只有 .log-empty 颜色与
+   .log-viewer min-height 不同；公共声明收敛到这里，页面只保留差异覆盖。
+   ============================================================ */
+.log-viewer {
+  background: #1e1e1e;
+  color: #d4d4d4;
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 13px;
+  padding: 16px;
+  border-radius: 6px;
+  max-height: 400px;
+  overflow-y: auto;
+  min-height: 200px;
+}
+.log-empty {
+  color: var(--text-color-secondary);
+  text-align: center;
+  padding: 40px 0;
+}
+.log-entry {
+  line-height: 1.8;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.log-time {
+  color: #858585;
+  margin-right: 8px;
+}
+.log-level {
+  margin-right: 8px;
+  font-weight: bold;
+}
+.log-info .log-level { color: #569cd6; }
+.log-error .log-level { color: #f44747; }
+.log-error .log-message { color: #f44747; }
+.log-success .log-level { color: #6a9955; }
+.log-success .log-message { color: #6a9955; }
+

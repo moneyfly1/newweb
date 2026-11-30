@@ -104,16 +104,6 @@
             </div>
           </div>
 
-          <div class="hero-footer">
-            <n-button
-              text
-              size="small"
-              :disabled="!canConvert"
-              @click="showConvertModal = true"
-            >
-              转换剩余天数为余额
-            </n-button>
-          </div>
         </div>
 
         <!-- Subscription URLs Card -->
@@ -166,7 +156,7 @@
                     <template #icon><n-icon :component="CopyOutline" /></template>
                     复制
                   </n-button>
-                  <n-button size="small" @click="showQrCode(subscriptionUrl, '通用订阅', 'shadowrocket')">
+                  <n-button v-if="!appStore.isMobile" size="small" @click="showQrCode(subscriptionUrl, '通用订阅', 'shadowrocket')">
                     <template #icon><n-icon :component="QrCodeOutline" /></template>
                     二维码
                   </n-button>
@@ -186,7 +176,7 @@
                     <template #icon><n-icon :component="CopyOutline" /></template>
                     复制
                   </n-button>
-                  <n-button size="small" @click="showQrCode(clashUrl, 'Clash 订阅', 'raw')">
+                  <n-button v-if="!appStore.isMobile" size="small" @click="showQrCode(clashUrl, 'Clash 订阅', 'raw')">
                     <template #icon><n-icon :component="QrCodeOutline" /></template>
                     二维码
                   </n-button>
@@ -209,7 +199,7 @@
                           <template #icon><n-icon :component="CopyOutline" /></template>
                           复制
                         </n-button>
-                        <n-button size="small" @click="showQrCode(item.url, `${item.name} 订阅`, item.type === 'shadowrocket' ? 'shadowrocket' : 'raw')">
+                        <n-button v-if="!appStore.isMobile" size="small" @click="showQrCode(item.url, `${item.name} 订阅`, item.type === 'shadowrocket' ? 'shadowrocket' : 'raw')">
                           <template #icon><n-icon :component="QrCodeOutline" /></template>
                           二维码
                         </n-button>
@@ -350,11 +340,6 @@
       <p>重置后原订阅地址将失效，所有设备需要重新配置。确定要继续吗？</p>
     </common-drawer>
 
-    <!-- Convert Drawer -->
-    <common-drawer v-model:show="showConvertModal" title="转换剩余天数" :width="400" show-footer @confirm="handleConvertToBalance" @cancel="showConvertModal = false">
-      <p>将剩余 {{ remainingDays }} 天转换为余额，转换后订阅将立即失效。确定要继续吗？</p>
-    </common-drawer>
-
     <!-- Upgrade Pay Drawer -->
     <common-drawer
       v-model:show="showUpgradePayModal"
@@ -393,19 +378,19 @@
         </n-descriptions>
         <div class="payment-method">
           <div class="pm-label">支付方式</div>
-          <n-radio-group v-model:value="paymentMethod">
-            <n-space vertical :size="8">
-              <n-radio v-if="balanceEnabled" value="balance">余额支付</n-radio>
-              <n-radio v-for="pm in paymentMethods" :key="pm.id" :value="'pm_' + pm.id">
-                {{ getPaymentLabel(pm.pay_type) }}
-              </n-radio>
-            </n-space>
-          </n-radio-group>
-          <div v-if="paymentMethod !== 'balance' && (userBalance ?? 0) > 0 && balanceEnabled" style="margin-top: 8px;">
-            <n-checkbox v-model:checked="useBalanceDeduct">
-              使用余额抵扣 {{ formatCurrency(Math.min(userBalance ?? 0, finalPayAmount)) }}
-            </n-checkbox>
-          </div>
+          <PaymentMethodPicker
+            v-model="paymentMethod"
+            :methods="paymentMethods"
+            :balance-enabled="balanceEnabled"
+            :balance="userBalance ?? 0"
+            :amount="finalPayAmount"
+          >
+            <template #deduct>
+              <n-checkbox v-model:checked="useBalanceDeduct">
+                使用余额抵扣 {{ formatCurrency(Math.min(userBalance ?? 0, finalPayAmount)) }}
+              </n-checkbox>
+            </template>
+          </PaymentMethodPicker>
         </div>
       </n-space>
       <template #footer>
@@ -417,75 +402,33 @@
     </common-drawer>
 
     <!-- Pay QR Drawer -->
-    <common-drawer v-model:show="showPayQrModal" title="扫码支付" :width="400" :mask-closable="false" @after-leave="stopPayPolling">
-      <div v-if="isMobile" class="mobile-pay-panel">
-        <p style="margin-bottom: 16px; color: #666;">请点击下方按钮完成支付</p>
-        <n-button type="primary" size="large" block tag="a" :href="mobilePayUrl" target="_blank">打开支付App付款</n-button>
-        <n-spin v-if="payPollingStatus" size="small" style="margin-top: 8px;" />
-      </div>
-      <div v-else class="desktop-pay-panel">
-        <p style="margin-bottom: 16px; color: #666;">请使用支付宝扫描下方二维码完成支付</p>
-        <canvas ref="payQrCanvas" style="margin: 0 auto;"></canvas>
-        <n-spin v-if="payPollingStatus" size="small" style="margin-top: 8px;" />
-      </div>
-      <template #footer>
-        <n-space justify="center"><n-button @click="showPayQrModal = false">取消支付</n-button></n-space>
-      </template>
-    </common-drawer>
+    <PaymentQrDrawer
+      v-model:show="showPayQrModal"
+      :pay-url="payQrUrl"
+      :pay-type="qrPayType"
+      :polling="payPollingStatus"
+      hint="支付成功后系统会自动确认并更新订阅，若未更新请手动刷新页面"
+      @after-leave="stopPayPolling"
+    />
 
     <!-- CodePay Page Payment Drawer -->
-    <common-drawer
+    <PaymentCodepayDrawer
       v-model:show="showCodepayModal"
-      title="码支付"
-      :width="500"
-      :mask-closable="false"
-      show-footer
-      :show-confirm="false"
-      cancel-text="取消支付"
-      @cancel="showCodepayModal = false"
+      :pay-url="codepayUrl"
+      :polling="payPollingStatus"
+      hint="支付完成后系统会自动确认并更新订阅，若未更新请手动刷新页面"
       @after-leave="stopPayPolling"
-    >
-      <div class="codepay-window-container" style="text-align: center; padding: 24px 0;">
-        <p style="margin-bottom: 20px; color: #666; font-size: 15px;">请在新打开的页面中完成支付</p>
-        <n-button type="primary" size="large" @click="openCodepayWindow">
-          打开支付页面
-        </n-button>
-        <p style="margin-top: 20px; color: #999; font-size: 13px;">
-          如果页面被浏览器拦截，请允许弹出窗口
-        </p>
-        <p style="margin-top: 16px; color: #999; font-size: 13px;">
-          支付完成后系统会自动确认并更新订阅，若未更新请手动刷新页面
-        </p>
-        <n-spin v-if="payPollingStatus" size="small" style="margin-top: 12px;" />
-      </div>
-    </common-drawer>
+    />
 
     <!-- Crypto Pay Drawer -->
-    <common-drawer v-model:show="showCryptoModal" title="加密货币支付" :width="480" :mask-closable="false" @after-leave="stopPayPolling">
-      <div v-if="cryptoInfo" class="crypto-panel">
-        <n-descriptions :column="1" bordered size="small" style="text-align: left;">
-          <n-descriptions-item label="网络">{{ cryptoInfo.network }}</n-descriptions-item>
-          <n-descriptions-item label="币种">{{ cryptoInfo.currency }}</n-descriptions-item>
-          <n-descriptions-item label="转账金额">
-            <span style="color: #e03050; font-size: 18px; font-weight: bold;">{{ cryptoInfo.amount_usdt }} {{ cryptoInfo.currency }}</span>
-          </n-descriptions-item>
-          <n-descriptions-item label="收款地址">
-            <div style="word-break: break-all; font-family: monospace; font-size: 13px;">{{ cryptoInfo.wallet_address }}</div>
-          </n-descriptions-item>
-        </n-descriptions>
-        <div style="margin-top: 16px;"><canvas ref="cryptoQrCanvas" style="margin: 0 auto;"></canvas></div>
-        <n-alert type="warning" :bordered="false" style="margin-top: 12px; text-align: left;" size="small">
-          请务必确认网络和币种正确，转账错误无法找回。
-        </n-alert>
-        <n-spin v-if="payPollingStatus" size="small" style="margin-top: 8px;" />
-      </div>
-      <template #footer>
-        <n-space justify="center">
-          <n-button @click="showCryptoModal = false">取消</n-button>
-          <n-button type="primary" @click="handleCryptoTransferred">我已转账</n-button>
-        </n-space>
-      </template>
-    </common-drawer>
+    <PaymentCryptoDrawer
+      v-model:show="showCryptoModal"
+      :info="cryptoInfo"
+      :polling="payPollingStatus"
+      hint="请务必确认网络和币种正确，转账错误无法找回。"
+      @confirm="handleCryptoTransferred"
+      @after-leave="stopPayPolling"
+    />
 
     <!-- Upgrade Drawer -->
     <common-drawer v-model:show="showUpgradeModal" title="升级订阅" :width="480">
@@ -588,21 +531,27 @@ import {
 } from '@vicons/ionicons5'
 import {
   getSubscription, getSubscriptionDevices,
-  resetSubscription, convertToBalance, sendSubscriptionEmail
+  resetSubscription, sendSubscriptionEmail
 } from '@/api/subscription'
 import { calcUpgradePrice, createUpgradeOrder, payOrder, createPayment, getOrderStatus } from '@/api/order'
 import { getPaymentMethods } from '@/api/common'
 import { getDashboardInfo } from '@/api/user'
 import { copyToClipboard as clipboardCopy } from '@/utils/clipboard'
-import { safeRedirect } from '@/utils/security'
-import { isQrCodeUrl, isCodepayPayType, isCodepayPageUrl } from '@/utils/payment'
+import { isCodepayPayType } from '@/utils/payment'
 import { getErrorMessage, silentCatch } from '@/utils/error'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { formatCurrency } from '@/utils/amount'
 import { formatDate, formatDateTime } from '@/utils/date'
 import { formatCountryOnly, formatRelativeTime, formatDeviceText } from '@/utils/format'
+import { maskSubscriptionUrl, buildTypedSubscriptionUrl, applyExcludedProtocols } from '@/utils/subscriptionUrl'
 import CommonDrawer from '@/components/CommonDrawer.vue'
+import PaymentQrDrawer from '@/components/PaymentQrDrawer.vue'
+import PaymentCodepayDrawer from '@/components/PaymentCodepayDrawer.vue'
+import PaymentCryptoDrawer from '@/components/PaymentCryptoDrawer.vue'
+import PaymentMethodPicker from '@/components/PaymentMethodPicker.vue'
+import { usePolling } from '@/composables/usePolling'
+import { usePaymentFlow } from '@/composables/usePaymentFlow'
 
 const appStore = useAppStore()
 
@@ -653,11 +602,9 @@ const protocolExcludeOptions = [
   { label: 'WireGuard', value: 'wireguard' },
 ]
 
-function maskUrl(url: string) {
-  if (!url || url.length < 20) return '••••••••'
-  return url.substring(0, 20) + '••••••••' + url.substring(url.length - 6)
-}
-const showConvertModal = ref(false)
+// 订阅地址工具统一在 utils/subscriptionUrl.ts（与仪表盘共用同一实现）
+const maskUrl = maskSubscriptionUrl
+const withExcludedProtocols = (rawUrl: string) => applyExcludedProtocols(rawUrl, excludedProtocols.value)
 const sendingEmail = ref(false)
 const selectedFormat = ref('clash')
 const showUpgradeModal = ref(false)
@@ -687,18 +634,21 @@ const balanceEnabled = ref(true)
 const userBalance = ref<number>(0)
 const useBalanceDeduct = ref(false)
 const paying = ref(false)
-const showPayQrModal = ref(false)
-const payQrCanvas = ref<HTMLCanvasElement | null>(null)
-const payPollingStatus = ref(false)
-const mobilePayUrl = ref('')
-const isMobile = ref(typeof window !== 'undefined' && window.innerWidth <= 767)
-const showCryptoModal = ref(false)
-const cryptoInfo = ref<any>(null)
-const cryptoOrderNo = ref('')
-const cryptoQrCanvas = ref<HTMLCanvasElement | null>(null)
-const showCodepayModal = ref(false)
-const codepayUrl = ref('')
-let payPollTimer: ReturnType<typeof setInterval> | null = null
+// 支付展示状态（二维码 / 码支付收银台 / 加密货币）统一由 usePaymentFlow 持有
+const {
+  showQr: showPayQrModal,
+  qrUrl: payQrUrl,
+  qrPayType,
+  showCodepay: showCodepayModal,
+  codepayUrl,
+  showCrypto: showCryptoModal,
+  cryptoInfo,
+  openCrypto,
+  dispatch: dispatchPayment,
+} = usePaymentFlow()
+// 统一用 appStore.isMobile（响应式），不再用 innerWidth 快照
+const isMobile = computed(() => appStore.isMobile)
+/** 当前轮询的订单号（keep-alive 离开/回来时用于续传） */
 const currentPayOrderNo = ref<string | null>(null)
 const finalPayAmount = computed(() => upgradeOrderInfo.value?.final_amount ?? upgradeOrderInfo.value?.amount ?? 0)
 const balanceDeductAmount = computed(() => {
@@ -714,7 +664,7 @@ const formats = [
     type: 'clash',
     name: 'Clash / Meta',
     icon: '⚔️',
-    iconUrl: 'https://fastly.jsdelivr.net/gh/walkxcode/dashboard-icons@main/png/clash.png',
+    iconUrl: '/client-icons/clash.png',
     desc: 'Clash / Mihomo / ClashX',
     urlKey: 'token_clash_url',
     scheme: 'clash://install-config?url=',
@@ -723,7 +673,7 @@ const formats = [
     type: 'stash',
     name: 'Stash',
     icon: '📦',
-    iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/stash.png',
+    iconUrl: '/client-icons/stash.png',
     desc: 'iOS Clash',
     urlKey: 'token_stash_url',
     scheme: 'stash://install-config?url=',
@@ -732,7 +682,7 @@ const formats = [
     type: 'surge',
     name: 'Surge',
     icon: '🌊',
-    iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/surge.png',
+    iconUrl: '/client-icons/surge.png',
     desc: 'macOS / iOS',
     urlKey: 'token_surge_url',
     scheme: 'surge:///install-config?url=',
@@ -741,7 +691,7 @@ const formats = [
     type: 'loon',
     name: 'Loon',
     icon: '🎈',
-    iconUrl: 'https://fastly.jsdelivr.net/gh/Orz-3/mini@master/Color/loon.png',
+    iconUrl: '/client-icons/loon.png',
     desc: 'iOS 客户端',
     urlKey: 'token_loon_url',
     scheme: 'loon://import/proxy?url=',
@@ -750,7 +700,7 @@ const formats = [
     type: 'quantumultx',
     name: 'Quantumult X',
     icon: '💠',
-    iconUrl: 'https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Quantumult_X.png',
+    iconUrl: '/client-icons/quantumultx.png',
     desc: 'iOS 客户端',
     urlKey: 'token_quantumultx_url',
     scheme: 'quantumult-x:///add-resource?remote-resource=',
@@ -759,7 +709,7 @@ const formats = [
     type: 'shadowrocket',
     name: 'Shadowrocket',
     icon: '🔴',
-    iconUrl: 'https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Rocket.png',
+    iconUrl: '/client-icons/rocket.png',
     desc: 'iOS 小火箭',
     urlKey: 'token_url',
     scheme: 'shadowrocket://add/',
@@ -768,7 +718,7 @@ const formats = [
     type: 'singbox',
     name: 'SingBox',
     icon: '📱',
-    iconUrl: 'https://raw.githubusercontent.com/SagerNet/sing-box/testing/docs/assets/icon.svg',
+    iconUrl: '/client-icons/sing-box.svg',
     desc: '全平台通用',
     urlKey: 'token_singbox_url',
     scheme: '',
@@ -777,7 +727,7 @@ const formats = [
     type: 'v2ray',
     name: 'V2Ray / Hiddify',
     icon: '🚀',
-    iconUrl: 'https://raw.githubusercontent.com/hiddify/hiddify-app/main/assets/images/logo.svg',
+    iconUrl: '/client-icons/hiddify.svg',
     desc: '通用 Base64',
     urlKey: 'token_url',
     scheme: '',
@@ -791,34 +741,6 @@ const mirrorSubscriptionUrls = computed(() => subscription.value?.mirror_clash_u
 const subscriptionUrl = computed(() => withExcludedProtocols(subscription.value?.token_url || ''))
 // Clash 订阅 URL
 const clashUrl = computed(() => withExcludedProtocols(subscription.value?.token_clash_url || buildTypedSubscriptionUrl(subscription.value?.token_url || '', 'clash')))
-
-const buildTypedSubscriptionUrl = (base: string, type: string) => {
-  if (!base || !type) return base || ''
-  if (['shadowrocket', 'v2ray', 'hiddify'].includes(type)) return base
-  try {
-    const url = new URL(base, window.location.origin)
-    url.searchParams.set('type', type)
-    return url.toString()
-  } catch {
-    const separator = base.includes('?') ? '&' : '?'
-    return `${base}${separator}type=${encodeURIComponent(type)}`
-  }
-}
-
-const withExcludedProtocols = (rawUrl: string) => {
-  if (!rawUrl) return ''
-  const exclude = excludedProtocols.value.join(',')
-  try {
-    const url = new URL(rawUrl, window.location.origin)
-    if (exclude) url.searchParams.set('exclude', exclude)
-    else url.searchParams.delete('exclude')
-    return url.toString()
-  } catch {
-    if (!exclude) return rawUrl.replace(/([?&])exclude=[^&]*&?/, '$1').replace(/[?&]$/, '')
-    const separator = rawUrl.includes('?') ? '&' : '?'
-    return `${rawUrl}${separator}exclude=${encodeURIComponent(exclude)}`
-  }
-}
 
 const getRawFormatUrl = (fmt: typeof formats[0]) => {
   if (!subscription.value) return ''
@@ -877,7 +799,6 @@ const daysProgress = computed(() => {
   return Math.min(100, Math.max(0, Math.round((daysUsed.value / daysTotal.value) * 100)))
 })
 
-const canConvert = computed(() => remainingDays.value > 0)
 
 // 订阅是否已到期（到期则禁止升级设备）
 const isExpired = computed(() => {
@@ -946,6 +867,8 @@ const detectBrowserOS = (): string => {
 
 const showQrCode = async (url: string, label: string, mode: 'shadowrocket' | 'raw' = 'raw') => {
   if (!url) { message.warning('暂无可用订阅'); return }
+  // 手机端不展示二维码抽屉，只保留复制/一键导入（按钮侧已隐藏，这里兜底）
+  if (appStore.isMobile) { message.info('请复制订阅地址后在客户端中导入'); return }
   const expiry = subscription.value?.expire_time ? formatDateTime(subscription.value.expire_time) : ''
   qrTitle.value = expiry ? `${label} (到期: ${expiry})` : label
   qrHint.value = mode === 'shadowrocket'
@@ -959,14 +882,6 @@ const showQrCode = async (url: string, label: string, mode: 'shadowrocket' | 'ra
   }
 }
 
-const getPaymentLabel = (payType: string) => {
-  const labels: Record<string, string> = {
-    epay: '在线支付', alipay: '支付宝', wxpay: '微信支付',
-    qqpay: 'QQ支付', stripe: 'Stripe (国际卡)', crypto: '加密货币 (USDT)',
-    codepay: '码支付', codepay_alipay: '码支付-支付宝', codepay_wxpay: '码支付-微信',
-  }
-  return labels[payType] || payType
-}
 
 const isCodepayPaymentMethod = () => {
   if (!paymentMethod.value.startsWith('pm_')) return false
@@ -975,11 +890,6 @@ const isCodepayPaymentMethod = () => {
   return isCodepayPayType(method?.pay_type)
 }
 
-const openCodepayWindow = () => {
-  if (codepayUrl.value) {
-    window.open(codepayUrl.value, '_blank', 'width=800,height=700,scrollbars=yes,resizable=yes')
-  }
-}
 
 const fetchUserBalance = async () => {
   try {
@@ -1013,10 +923,37 @@ const buildUpgradeSuccessInfo = () => {
   showUpgradeSuccess.value = true
 }
 
+// 轮询统一走 composables/usePolling（订单号固化在 currentPayOrderNo + 序号守卫 + 网络容错）
+const { polling: payPollingStatus, start: startPayPoll, stop: stopPayPolling } = usePolling({
+  interval: 3000,
+  maxAttempts: 20,
+  fetcher: async () => {
+    const orderNo = currentPayOrderNo.value
+    if (!orderNo) return false
+    const res = await getOrderStatus(orderNo)
+    return res.data?.status === 'paid'
+  },
+  onSuccess: async () => {
+    showPayQrModal.value = false
+    showCryptoModal.value = false
+    showCodepayModal.value = false
+    await loadData()
+    buildUpgradeSuccessInfo()
+    message.success('支付成功，订阅已更新（设备数和到期时间已刷新）')
+  },
+  onTimeout: () => message.warning('升级结果确认超时，请手动刷新当前订阅页面查看'),
+  onError: () => message.warning('升级结果确认超时，请手动刷新当前订阅页面查看'),
+})
+
+const startPayPolling = (orderNo: string) => {
+  currentPayOrderNo.value = orderNo
+  startPayPoll()
+}
+
 // keep-alive 缓存：离开页面停掉支付轮询，回来若二维码还开着再续
 let resumePayOrderNo: string | null = null
 onDeactivated(() => {
-  resumePayOrderNo = payPollTimer ? currentPayOrderNo.value : null
+  resumePayOrderNo = payPollingStatus.value ? currentPayOrderNo.value : null
   stopPayPolling()
 })
 onActivated(() => {
@@ -1027,48 +964,10 @@ onActivated(() => {
   }
 })
 
-const startPayPolling = (orderNo: string) => {
-  currentPayOrderNo.value = orderNo
-  stopPayPolling()
-  let pollAttempts = 0
-  const maxPollAttempts = 20
-  payPollingStatus.value = true
-  const pollOnce = async () => {
-    if (!payPollingStatus.value) return
-    pollAttempts += 1
-    try {
-      const res = await getOrderStatus(orderNo)
-      if (res.data?.status === 'paid') {
-        stopPayPolling(); showPayQrModal.value = false; showCryptoModal.value = false; showCodepayModal.value = false
-        await loadData()
-        buildUpgradeSuccessInfo()
-        message.success('支付成功，订阅已更新（设备数和到期时间已刷新）')
-        return
-      }
-      if (pollAttempts >= maxPollAttempts) {
-        stopPayPolling()
-        message.warning('升级结果确认超时，请手动刷新当前订阅页面查看')
-        return
-      }
-    } catch {
-      if (pollAttempts >= maxPollAttempts) {
-        stopPayPolling()
-        message.warning('升级结果确认超时，请手动刷新当前订阅页面查看')
-        return
-      }
-    }
-    if (payPollingStatus.value) {
-      payPollTimer = setTimeout(pollOnce, 3000)
-    }
-  }
-  payPollTimer = setTimeout(pollOnce, 3000)
-}
-const stopPayPolling = () => {
-  payPollingStatus.value = false
-  if (payPollTimer) { clearTimeout(payPollTimer); payPollTimer = null }
-}
-
+// 请求序号守卫：快速翻设备分页/支付成功回调同时触发时，丢弃过期响应
+let loadSeq = 0
 const loadData = async () => {
+  const seq = ++loadSeq
   loading.value = true
   loadFailed.value = false
   try {
@@ -1086,6 +985,7 @@ const loadData = async () => {
         throw e
       }),
     ])
+    if (seq !== loadSeq) return
     subscription.value = subRes.data
     const devData = devRes.data
     if (Array.isArray(devData)) {
@@ -1124,10 +1024,6 @@ watch(() => deviceTotal.value, (count) => {
 const handleResetSubscription = async () => {
   try { await resetSubscription(); showResetModal.value = false; message.success('订阅地址已重置'); await loadData() }
   catch (e: any) { message.error(getErrorMessage(e, '重置订阅失败')) }
-}
-const handleConvertToBalance = async () => {
-  try { await convertToBalance(); showConvertModal.value = false; message.success('转换成功'); await loadData() }
-  catch (e: any) { message.error(getErrorMessage(e, '转换失败')) }
 }
 const handleSendEmail = async () => {
   sendingEmail.value = true
@@ -1179,45 +1075,6 @@ const handleOpenUpgradePay = async () => {
   finally { upgradeSubmitting.value = false }
 }
 
-const handleUpgradePaymentUrl = async (payUrl: string, orderNo: string, paymentMode?: 'qrcode' | 'page' | 'redirect', forceCodepayPopup = false) => {
-  if (forceCodepayPopup && (paymentMode === 'qrcode' || isQrCodeUrl(payUrl))) {
-    if (isMobile.value) {
-      mobilePayUrl.value = payUrl
-      showPayQrModal.value = true
-    } else {
-      showPayQrModal.value = true
-      await nextTick()
-      if (payQrCanvas.value) QRCode.toCanvas(payQrCanvas.value, payUrl, { width: 240, margin: 2 })
-    }
-    startPayPolling(orderNo)
-    return
-  }
-  if (forceCodepayPopup || paymentMode === 'page' || isCodepayPageUrl(payUrl)) {
-    codepayUrl.value = payUrl
-    showCodepayModal.value = true
-    await nextTick()
-    openCodepayWindow()
-    startPayPolling(orderNo)
-    return
-  }
-  if (paymentMode === 'redirect') {
-    safeRedirect(payUrl, () => { window.open(payUrl, '_blank', 'noopener'); message.info('正在新窗口打开支付页面，请完成支付') })
-    return
-  }
-  if (paymentMode === 'qrcode' || isQrCodeUrl(payUrl)) {
-    if (isMobile.value) {
-      mobilePayUrl.value = payUrl
-      showPayQrModal.value = true
-    } else {
-      showPayQrModal.value = true
-      await nextTick()
-      if (payQrCanvas.value) QRCode.toCanvas(payQrCanvas.value, payUrl, { width: 240, margin: 2 })
-    }
-    startPayPolling(orderNo)
-    return
-  }
-  safeRedirect(payUrl, () => { window.open(payUrl, '_blank', 'noopener'); message.info('正在新窗口打开支付页面，请完成支付') })
-}
 
 const handleUpgradePay = async () => {
   if (!upgradeOrderInfo.value) return
@@ -1238,16 +1095,20 @@ const handleUpgradePay = async () => {
       const res = await createPayment(paymentData)
       const data = res.data
       if (data?.pay_type === 'crypto' && data?.crypto_info) {
-        showUpgradePayModal.value = false; cryptoInfo.value = data.crypto_info
-        cryptoOrderNo.value = data.order_no; showCryptoModal.value = true; startPayPolling(data.order_no); return
+        showUpgradePayModal.value = false
+        openCrypto(data.crypto_info, () => startPayPolling(data.order_no))
+        return
       }
       if (data?.payment_url) {
         showUpgradePayModal.value = false
-        await handleUpgradePaymentUrl(
+        dispatchPayment(
           data.payment_url,
-          upgradeOrderInfo.value.order_no,
-          data?.payment_mode,
-          isCodepayPaymentMethod() || isCodepayPayType(data?.pay_type),
+          {
+            paymentMode: data?.payment_mode,
+            payType: data?.pay_type,
+            forceCodepayPopup: isCodepayPaymentMethod() || isCodepayPayType(data?.pay_type),
+          },
+          () => startPayPolling(upgradeOrderInfo.value.order_no),
         )
       } else { message.info('支付已创建，请等待处理'); showUpgradePayModal.value = false; await loadData() }
     }
@@ -1260,16 +1121,15 @@ const handleCryptoTransferred = () => {
   showCryptoModal.value = false; stopPayPolling(); loadData()
 }
 
-watch(showCryptoModal, async (val) => {
-  if (val && cryptoInfo.value?.wallet_address) {
-    await nextTick()
-    if (cryptoQrCanvas.value) QRCode.toCanvas(cryptoQrCanvas.value, cryptoInfo.value.wallet_address, { width: 200, margin: 2 })
-  }
-})
+
 
 onMounted(() => { loadData() })
-// KeepAlive 缓存激活时刷新
-onActivated(() => { loadData() })
+// KeepAlive 缓存激活时刷新（首次挂载 onActivated 也会触发，跳过避免双拉）
+let subActivatedOnce = false
+onActivated(() => {
+  if (!subActivatedOnce) { subActivatedOnce = true; return }
+  loadData()
+})
 onUnmounted(() => { stopPayPolling() })
 </script>
 <style scoped>
@@ -1488,9 +1348,6 @@ onUnmounted(() => { stopPayPolling() })
   .drawer-section { gap: 12px !important; }
   .drawer-footer-actions { width: 100%; }
   .drawer-footer-actions :deep(.n-button) { flex: 1 1 calc(50% - 6px); min-width: 0; }
-  .mobile-pay-panel,
-  .desktop-pay-panel,
-  .crypto-panel { text-align: center; }
   .upgrade-pay-section :deep(.n-descriptions),
   .upgrade-form :deep(.n-descriptions),
   .crypto-panel :deep(.n-descriptions) { font-size: 13px; }

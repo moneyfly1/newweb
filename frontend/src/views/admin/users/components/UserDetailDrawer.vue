@@ -176,6 +176,7 @@ import { copyToClipboard as clipboardCopy } from '@/utils/clipboard'
 import { formatFullDateTime } from '@/utils/date'
 import { getUserLoginLimit, unlockLoginLimit } from '@/api/admin'
 import { formatCountryOnly, formatDeviceText } from '@/utils/format'
+import { buildTypedSubscriptionUrl } from '@/utils/subscriptionUrl'
 
 const appStore = useAppStore()
 const message = useMessage()
@@ -241,18 +242,7 @@ const subscriptionUrlOptions = [
   { key: 'hiddify_url', label: 'Hiddify', type: 'hiddify' }
 ]
 
-const buildTypedSubscriptionUrl = (base, type) => {
-  if (!base || !type) return base || ''
-  if (['shadowrocket', 'v2ray', 'hiddify'].includes(type)) return base
-  try {
-    const url = new URL(base, window.location.origin)
-    url.searchParams.set('type', type)
-    return url.toString()
-  } catch {
-    const separator = base.includes('?') ? '&' : '?'
-    return `${base}${separator}type=${encodeURIComponent(type)}`
-  }
-}
+// 订阅地址拼参逻辑统一走 utils/subscriptionUrl.ts（原本地实现与它逐行相同，已删除）
 
 const getSubscriptionUrl = (item) => {
   const urls = userDetail.value.subscription_urls || {}

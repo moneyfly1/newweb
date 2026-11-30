@@ -27,7 +27,9 @@
             <n-space justify="center">
               <n-button @click="$router.push('/orders')">返回订单列表</n-button>
               <n-button v-if="status === 'success'" type="primary" @click="$router.push('/subscription')">查看订阅</n-button>
-              <n-button v-if="status === 'fail'" type="primary" @click="$router.push('/orders')">重新支付</n-button>
+              <!-- 注意：不要在这里放「重新支付」——支付已扣款但回跳确认慢/失败时，
+                   再点一次会造成重复付款；统一引导到订单页看真实状态。 -->
+              <n-button v-if="status === 'pending'" type="primary" :loading="loading" @click="refreshNow">刷新状态</n-button>
             </n-space>
           </template>
         </n-result>
@@ -44,6 +46,7 @@ import { useMessage } from 'naive-ui'
 import { getOrderStatus } from '@/api/order'
 import { formatDateTime } from '@/utils/date'
 import { formatAmount } from '@/utils/amount'
+import { usePolling } from '@/composables/usePolling'
 
 const route = useRoute()
 const router = useRouter()
@@ -53,9 +56,10 @@ const loading = ref(true)
 const orderInfo = ref<any>(null)
 const status = ref<'success' | 'fail' | 'pending'>('pending')
 const countdown = ref(2)
-let pollTimer: ReturnType<typeof setInterval> | null = null
+/** pending 态说明文案（超时/网络异常时更新，避免用户误以为失败） */
+const pendingHint = ref('已收到支付结果，正在等待系统最终确认，请稍候...')
 let redirectTimer: ReturnType<typeof setInterval> | null = null
-let pollCount = 0
+const orderNo = computed(() => (typeof route.query.order_no === 'string' ? route.query.order_no : ''))
 
 // 成功庆祝：CSS confetti 粒子（一次性生成，纯装饰）
 const confettiColors = ['#667eea', '#764ba2', '#f093fb', '#4facfe', '#43e97b', '#fa709a', '#ffd166', '#06d6a0']
@@ -118,60 +122,70 @@ const stopRedirectCountdown = () => {
   }
 }
 
-const checkOrderStatus = async () => {
-  const orderNo = route.query.order_no as string
-  if (!orderNo) {
+// 轮询统一走 composables/usePolling：
+//  · 异常不判失败：连续 6 次异常才停，停在 pending 并提示「切勿重复付款」；
+//  · 超时（24 次 ≈ 72s）同样停在 pending，不再给「重新支付」入口；
+//  · 只有取消/过期两个终态才进入 fail。
+const { start: startPoll } = usePolling({
+  interval: 3000,
+  maxAttempts: 24,
+  maxConsecutiveErrors: 6,
+  fetcher: async () => {
+    if (!orderNo.value) return true
+    const res = await getOrderStatus(orderNo.value)
+    const data = res.data
+    if (data?.status === 'paid') {
+      orderInfo.value = data
+      status.value = 'success'
+      loading.value = false
+      return true
+    }
+    if (data?.status === 'cancelled' || data?.status === 'expired') {
+      status.value = 'fail'
+      loading.value = false
+      return true
+    }
+    // pending / processing 等中间态：继续等，不判失败
+    return false
+  },
+  onSuccess: () => {
+    if (status.value === 'success') startRedirectCountdown()
+  },
+  onTimeout: () => {
+    loading.value = false
+    pendingHint.value = '支付结果仍在确认中（可能受支付渠道回调延迟影响）。请到「我的订单」查看最新状态，无需重复付款。'
+    message.info('支付结果仍在确认中，请到订单页查看最新状态')
+  },
+  onError: () => {
+    loading.value = false
+    pendingHint.value = '暂时无法获取支付结果（网络异常）。请稍后点击「刷新状态」或到「我的订单」查看，切勿重复付款。'
+    message.warning('支付结果查询失败，请稍后刷新或到订单页确认')
+  },
+})
+
+const startPolling = () => startPoll({ immediate: true })
+
+/** pending 态手动刷新：重置提示后重新开始轮询 */
+const refreshNow = () => {
+  pendingHint.value = '已收到支付结果，正在等待系统最终确认，请稍候...'
+  loading.value = true
+  startPolling()
+}
+
+onMounted(() => {
+  if (!orderNo.value) {
+    // 没有订单号属于链接本身无效，不是「支付失败」，也不提供重新支付入口
     status.value = 'fail'
     loading.value = false
     return
   }
-
-  try {
-    const res = await getOrderStatus(orderNo)
-    const data = res.data
-    if (data?.status === 'paid') {
-      status.value = 'success'
-      orderInfo.value = data
-      loading.value = false
-      stopPolling()
-      startRedirectCountdown()
-    } else if (data?.status === 'cancelled' || data?.status === 'expired') {
-      status.value = 'fail'
-      loading.value = false
-      stopPolling()
-    } else {
-      pollCount++
-      if (pollCount >= 10) {
-        status.value = 'fail'
-        loading.value = false
-        stopPolling()
-        message.warning('系统确认超时，请稍后到订单页手动刷新查看支付结果')
-      }
-    }
-  } catch (error: any) {
-    status.value = 'fail'
-    loading.value = false
-    stopPolling()
-    message.error(error.message || '查询订单状态失败')
-  }
-}
-
-const stopPolling = () => {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-onMounted(() => {
-  checkOrderStatus()
-  pollTimer = setInterval(checkOrderStatus, 3000)
+  startPolling()
 })
 
 onUnmounted(() => {
-  stopPolling()
   stopRedirectCountdown()
 })
+
 </script>
 
 <style scoped>

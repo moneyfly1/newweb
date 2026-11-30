@@ -320,9 +320,13 @@ func PayOrder(c *gin.Context) {
 			utils.BadRequest(c, "余额不足")
 			return
 		}
-		// 记录余额消费日志
+		// 记录余额消费日志（必须在同一事务内写，避免扣款成功但流水丢失/对不上）
 		orderID := order.ID
-		utils.CreateBalanceLogEntry(userID, "consume", -payAmount, freshUser.Balance, freshUser.Balance-payAmount, &orderID, fmt.Sprintf("余额支付订单: %s", orderNo), c)
+		if err := utils.CreateBalanceLogEntryTx(tx, userID, "consume", -payAmount, freshUser.Balance, freshUser.Balance-payAmount, &orderID, fmt.Sprintf("余额支付订单: %s", orderNo), c); err != nil {
+			tx.Rollback()
+			utils.InternalError(c, "记录余额流水失败")
+			return
+		}
 		// 创建或续期订阅
 		var deviceLimit int
 		var durationDays int
@@ -477,28 +481,16 @@ func PayOrder(c *gin.Context) {
 	utils.BadRequest(c, "暂不支持该支付方式，请使用余额支付或通过支付接口创建支付")
 }
 
-// refundBalanceDeduct 退还订单余额抵扣金额（取消订单时调用，幂等）
+// refundBalanceDeduct 退还订单余额抵扣金额（取消订单时调用，幂等）。
+//
+// 统一委托 services.RefundOrderBalanceDeduction：与「订单过期」「支付创建失败补偿」
+// 共用同一实现，避免多处各写一套导致重复退款/漏退。
 func refundBalanceDeduct(db *gorm.DB, order *models.Order) {
-	if order == nil || order.ExtraData == nil {
+	if order == nil || order.ID == 0 {
 		return
 	}
-	var extra map[string]interface{}
-	if err := json.Unmarshal([]byte(*order.ExtraData), &extra); err != nil {
-		return
-	}
-	deducted, ok := extra["balance_deducted"].(float64)
-	if !ok || deducted <= 0 {
-		return
-	}
-	// 从订单状态机看：取消前订单必为 pending，余额在 CreatePayment 时已扣。
-	// 退款前先清除 ExtraData 标记（幂等：防止重复退款）
-	if err := db.Model(&models.Order{}).Where("id = ?", order.ID).
-		Update("extra_data", gorm.Expr("NULL")).Error; err != nil {
-		return
-	}
-	if err := db.Model(&models.User{}).Where("id = ?", order.UserID).
-		UpdateColumn("balance", gorm.Expr("balance + ?", deducted)).Error; err == nil {
-		utils.SysInfo("balance", fmt.Sprintf("取消订单退还余额抵扣 %.2f -> user=%d order=%s", deducted, order.UserID, order.OrderNo))
+	if _, err := services.RefundOrderBalanceDeduction(db, order.ID); err != nil {
+		utils.SysError("balance", fmt.Sprintf("退还订单余额抵扣失败: order=%s err=%v", order.OrderNo, err))
 	}
 }
 

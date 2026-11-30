@@ -17,7 +17,7 @@
   transform: translateX(-14px);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   /* ---------- 移动端滚动体验 ---------- */
   html, body {
     overscroll-behavior-y: none;
@@ -161,7 +161,7 @@
 }
 
 /* ---------- 刘海屏安全区精确适配 ---------- */
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   /* 顶部：状态栏区域让位（毛玻璃头部与状态栏融合） */
   .mobile-header {
     height: calc(52px + env(safe-area-inset-top)) !important;
@@ -192,7 +192,7 @@
 }
 
 /* ---------- 移动端工具栏：控件不溢出屏幕 ---------- */
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   .admin-page-shell .mobile-toolbar-controls {
     width: 100%;
   }
@@ -228,7 +228,7 @@
    规则：默认 3 列（3 个一行，5 个=3+2，6 个=3+3）；
    恰好 4 个按钮时 2 列（2+2，用户指定）；
    按钮等宽、贴齐。 */
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   .mobile-card .card-actions,
   .mobile-card .mobile-actions {
     display: grid !important;
@@ -304,7 +304,7 @@
 
 /* 桌面端卡片圆角统一 12px（覆盖 mobile-cards.css 的 14px 与页面 scoped 圆角；
    移动端保持 14px App 风格，见上方 max-width: 767px 规则） */
-@media (min-width: 768px) {
+@media (min-width: 768px) and (pointer: fine) {
   .mobile-card,
   .page-card,
   .admin-main-card,

@@ -10,26 +10,9 @@ import (
 )
 
 func VmessLinkToClashMap(link string, name string) (map[string]interface{}, error) {
-	encoded := strings.TrimPrefix(link, "vmess://")
-
-	// Split off query/fragment before base64 decode
-	encodedBase64 := encoded
-	if idx := strings.Index(encodedBase64, "?"); idx != -1 {
-		encodedBase64 = encodedBase64[:idx]
-	}
-	if idx := strings.Index(encodedBase64, "#"); idx != -1 {
-		encodedBase64 = encodedBase64[:idx]
-	}
-
-	decoded, err := base64.StdEncoding.DecodeString(encodedBase64)
+	decoded, err := decodeVmessBase64Payload(link)
 	if err != nil {
-		decoded, err = base64.RawStdEncoding.DecodeString(encodedBase64)
-		if err != nil {
-			decoded, err = base64.RawURLEncoding.DecodeString(encodedBase64)
-			if err != nil {
-				return nil, err
-			}
-		}
+		return nil, err
 	}
 
 	// Try standard JSON vmess format
@@ -427,13 +410,9 @@ func ShadowsocksLinkToClashMap(link string, name string) (map[string]interface{}
 // SSRLinkToClashMap parses an ssr:// link into a Clash-compatible proxy map.
 
 func SSRLinkToClashMap(link string, name string) (map[string]interface{}, error) {
-	encoded := strings.TrimPrefix(link, "ssr://")
-	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	decoded, err := decodeSSRBase64Payload(link)
 	if err != nil {
-		decoded, err = base64.RawURLEncoding.DecodeString(encoded)
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	mainAndParams := strings.SplitN(string(decoded), "/?", 2)
@@ -662,16 +641,7 @@ func SOCKSLinkToClashMap(link string, name string) (map[string]interface{}, erro
 
 	if host == "" || (u.User == nil && (q.Get("remarks") != "" || q.Get("gost") != "")) {
 		// Non-standard: entire authority is Base64
-		encoded := strings.TrimPrefix(link, "socks://")
-		encoded = strings.TrimPrefix(encoded, "socks5://")
-		base64Part := encoded
-		if idx := strings.Index(base64Part, "?"); idx != -1 {
-			base64Part = base64Part[:idx]
-		}
-		if idx := strings.Index(base64Part, "#"); idx != -1 {
-			base64Part = base64Part[:idx]
-		}
-		if decoded, err := decodeBase64Flexible(base64Part); err == nil {
+		if decoded, ok := decodeNonStandardBase64Link(link, "socks://", "socks5://"); ok {
 			// Split user@server BEFORE url-decoding, so %3A in username is preserved
 			if atIdx := strings.LastIndex(decoded, "@"); atIdx != -1 {
 				userPart := decoded[:atIdx]
@@ -792,16 +762,7 @@ func HTTPLinkToClashMap(link string, name string) (map[string]interface{}, error
 
 	// Check for non-standard Base64 format: http://Base64(user:pass@server:port)?params
 	if host == "" || (u.User == nil && u.Query().Get("method") != "") {
-		encoded := strings.TrimPrefix(link, "http://")
-		encoded = strings.TrimPrefix(encoded, "https://")
-		base64Part := encoded
-		if idx := strings.Index(base64Part, "?"); idx != -1 {
-			base64Part = base64Part[:idx]
-		}
-		if idx := strings.Index(base64Part, "#"); idx != -1 {
-			base64Part = base64Part[:idx]
-		}
-		if decoded, err := decodeBase64Flexible(base64Part); err == nil {
+		if decoded, ok := decodeNonStandardBase64Link(link, "http://", "https://"); ok {
 			if unescaped, e := url.QueryUnescape(decoded); e == nil {
 				decoded = unescaped
 			}
@@ -978,8 +939,6 @@ func NodeConfigToClashMap(nodeType string, configLink string, nodeName string) (
 		return nil, fmt.Errorf("unsupported type: %s", nodeType)
 	}
 }
-
-// GenerateClashYAML generates a proper Clash YAML config from nodes.
 
 // sanitizeRealityShortID 校验并规范化 REALITY short-id：
 // Clash Meta 要求十六进制字符串（1-16 字节，通常 8 位）。

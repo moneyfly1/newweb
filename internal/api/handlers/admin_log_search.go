@@ -53,13 +53,13 @@ func AdminGlobalLogSearch(c *gin.Context) {
 	db.Where("description LIKE ?", like).Order("id DESC").Limit(30).Find(&subLogs)
 
 	utils.Success(c, gin.H{
-		"keyword":      kw,
-		"users":        users,
-		"orders":       orders,
+		"keyword":       kw,
+		"users":         users,
+		"orders":        orders,
 		"subscriptions": subs,
-		"audit_logs":   auditLogs,
-		"login_logs":   loginLogs,
-		"sub_logs":     subLogs,
-		"total":        len(users) + len(orders) + len(subs) + len(auditLogs) + len(loginLogs) + len(subLogs),
+		"audit_logs":    auditLogs,
+		"login_logs":    loginLogs,
+		"sub_logs":      subLogs,
+		"total":         len(users) + len(orders) + len(subs) + len(auditLogs) + len(loginLogs) + len(subLogs),
 	})
 }

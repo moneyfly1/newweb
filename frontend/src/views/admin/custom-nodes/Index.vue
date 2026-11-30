@@ -149,15 +149,7 @@
       </div>
 
       <!-- 全选 / 批量操作：公共组件（桌面在表格上方，手机固定在底部标签栏上方） -->
-      <BatchSelectBar
-        :total="selection.total.value"
-        :selected-count="selection.count.value"
-        :all-selected="selection.allSelected.value"
-        :indeterminate="selection.indeterminate.value"
-        label="个节点"
-        @toggle-all="selection.toggleAll"
-        @clear="selection.clear"
-      >
+      <BatchSelectBar :selection="selection" label="个节点">
         <n-button size="small" type="info" :disabled="!selection.count.value" @click="handleBatchAssign">
           <template #icon><n-icon><PeopleOutline /></n-icon></template>
           批量分配
@@ -180,8 +172,6 @@
           :row-key="(row) => row.id"
           v-model:checked-row-keys="checkedRowKeys"
           @update:sorter="handleSorterChange"
-          @update:page="(p) => { pagination.page = p; fetchData() }"
-          @update:page-size="(ps) => { pagination.pageSize = ps; pagination.page = 1; fetchData() }"
         />
       </template>
 
@@ -242,13 +232,12 @@
           </div>
         </div>
 
-        <n-pagination
+        <list-pagination
           v-model:page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :item-count="pagination.itemCount"
           :page-sizes="pagination.pageSizes"
           show-size-picker
-          style="margin-top: 16px; justify-content: flex-end"
           @update:page="fetchData"
           @update:page-size="(ps) => { pagination.pageSize = ps; pagination.page = 1; fetchData() }"
         />
@@ -480,8 +469,10 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, h, onActivated, onMounted } from 'vue'
-import { usePageLoading } from '@/composables/usePageLoading'
+import { ref, reactive, computed, h } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
+import { useTable } from '@/composables/useTable'
 import { NButton, NTag, NSpace, NIcon, NSwitch, NRadioGroup, NRadioButton, useMessage, useDialog } from 'naive-ui'
 import {
   CreateOutline,
@@ -501,7 +492,6 @@ import {
   assignCustomNode,
   batchAssignCustomNodes,
   listUsers,
-  importCustomNodeLinks,
   importCustomNodes,
   batchDeleteCustomNodes,
   getCustomNodeLink,
@@ -523,13 +513,28 @@ const message = useMessage()
 const dialog = useDialog()
 const appStore = useAppStore()
 
-const { loading, beginLoad, endLoad } = usePageLoading()
+// 统一列表状态（loading / tableData / pagination / sortState / loadData）。
+// useTable 内置请求序号守卫，快速翻页/筛选时丢弃过期响应；搜索关键词通过 getParams 注入，
+// 请求参数与迁移前完全一致（page / page_size / sort / order / search）。
+const {
+  loading,
+  tableData,
+  pagination,
+  sortState,
+  loadData,
+  reload,
+  handleSorterChange,
+} = useTable(listCustomNodes, {
+  defaultSort: { sort: 'id', order: 'desc' },
+  getParams: () => ({ search: searchKeyword.value.trim() || undefined }),
+})
+// 兼容原有调用点（创建/编辑/删除/批量/订阅来源同步后刷新列表等都调用 fetchData）
+const fetchData = loadData
 const submitting = ref(false)
 const assigning = ref(false)
 const loadingUsers = ref(false)
 const showEditDrawer = ref(false)
 const showAssignDrawer = ref(false)
-const tableData = ref([])
 const formRef = ref(null)
 const editId = ref(null)
 const assignNodeId = ref(null)
@@ -553,7 +558,6 @@ const checkedRowKeys = computed({
   set: (keys) => { selection.selectedKeys.value = new Set(keys) }
 })
 const linkData = reactive({ link: '', name: '', protocol: '' })
-const sortState = ref({ sort: 'id', order: 'desc' })
 const searchKeyword = ref('')
 
 // ===== 订阅来源（专线节点的导入来源，可换链接/立即更新/删除）=====
@@ -584,14 +588,6 @@ const rules = {
   domain: { required: true, message: '请输入域名或IP', trigger: 'blur' },
   port: { required: true, type: 'number', message: '请输入端口号', trigger: 'blur' }
 }
-
-const pagination = reactive({
-  page: 1,
-  pageSize: 10,
-  itemCount: 0,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50, 100]
-})
 
 const protocolOptions = [
   { label: 'VMess', value: 'vmess' },
@@ -816,37 +812,6 @@ const doDeleteSource = async (src, deleteNodes) => {
   }
 }
 
-const fetchData = async () => {
-  beginLoad(tableData.value.length > 0)
-  try {
-    const res = await listCustomNodes({
-      page: pagination.page,
-      page_size: pagination.pageSize,
-      sort: sortState.value.sort,
-      order: sortState.value.order,
-      search: searchKeyword.value.trim()
-    })
-    tableData.value = res.data.items || []
-    pagination.itemCount = res.data.total || 0
-  } catch (error) {
-    message.error(error.message || '获取专线节点列表失败')
-  } finally {
-    endLoad()
-  }
-}
-
-const handleSorterChange = (sorter) => {
-  if (sorter && sorter.columnKey && sorter.order) {
-    sortState.value.sort = sorter.columnKey
-    sortState.value.order = sorter.order === 'ascend' ? 'asc' : 'desc'
-  } else {
-    sortState.value.sort = 'id'
-    sortState.value.order = 'desc'
-  }
-  pagination.page = 1
-  fetchData()
-}
-
 // 加载用户选项（支持远程搜索：有关键词调后端 search，无关键词加载默认前 50 个）
 const fetchUsers = async (keyword = '') => {
   loadingUsers.value = true
@@ -878,20 +843,13 @@ const handleUserSearch = (query) => {
   userSearchTimer = setTimeout(() => fetchUsers(query), 300)
 }
 
-const handlePageChange = (page) => {
-  pagination.page = page
-  fetchData()
-}
-
 const handleSearch = () => {
-  pagination.page = 1
-  fetchData()
+  reload()
 }
 
 const handleResetSearch = () => {
   searchKeyword.value = ''
-  pagination.page = 1
-  fetchData()
+  reload()
 }
 
 const resetForm = () => {
@@ -1129,13 +1087,8 @@ const handleCopyLink = async () => {
   }
 }
 
-onMounted(() => {
-  fetchData()
-  loadSources()
-})
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(() => {
   fetchData()
   loadSources()
 })

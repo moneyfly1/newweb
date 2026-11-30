@@ -150,9 +150,8 @@ func AdminListUsers(c *gin.Context) {
 }
 
 func AdminGetUser(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -227,9 +226,8 @@ func AdminGetUser(c *gin.Context) {
 }
 
 func AdminGetUserCustomNodes(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 
@@ -286,9 +284,8 @@ func AdminGetUserCustomNodes(c *gin.Context) {
 }
 
 func AdminAssignCustomNodeToUser(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 
@@ -299,8 +296,7 @@ func AdminAssignCustomNodeToUser(c *gin.Context) {
 		DedicatedOnly bool       `json:"dedicated_only"`
 		LimitDevices  bool       `json:"limit_devices"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 
@@ -371,9 +367,8 @@ func AdminAssignCustomNodeToUser(c *gin.Context) {
 }
 
 func AdminUnassignCustomNodeFromUser(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 	nodeID, err := strconv.ParseUint(c.Param("nodeId"), 10, 64)
@@ -399,17 +394,15 @@ func AdminUnassignCustomNodeFromUser(c *gin.Context) {
 }
 
 func AdminUpdateUserLineType(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 
 	var req struct {
 		LineType string `json:"line_type"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 
@@ -464,9 +457,8 @@ func AdminUpdateUserLineType(c *gin.Context) {
 }
 
 func AdminUpdateUser(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -477,8 +469,7 @@ func AdminUpdateUser(c *gin.Context) {
 	}
 
 	var req map[string]interface{}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 
@@ -597,6 +588,10 @@ func AdminUpdateUser(c *gin.Context) {
 		desc := fmt.Sprintf("管理员调整余额: %+.2f", diff)
 		utils.CreateBalanceLogEntry(user.ID, changeType, diff, oldBalance, newBalance, nil, desc, c)
 	}
+	// 清除认证缓存：后台可能刚刚修改了 is_active / is_admin / token 版本相关字段，
+	// 不清缓存的话被禁用/降权的用户仍能拿旧缓存继续访问最长 5 分钟
+	//（review/01-backend.md P2-1）。
+	middleware.InvalidateUserCache(user.ID)
 	utils.CreateAuditLog(c, "update_user", "user", uint(id), fmt.Sprintf("更新用户: %s", user.Username))
 	utils.Success(c, user)
 }
@@ -661,9 +656,8 @@ func deleteUserRelatedData(tx *gorm.DB, user *models.User) error {
 }
 
 func AdminDeleteUser(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 
@@ -675,7 +669,7 @@ func AdminDeleteUser(c *gin.Context) {
 	}
 	// 自保与管理员保护：不能删除自己，也不能删除其他管理员账号
 	currentID := c.GetUint("user_id")
-	if id == uint64(currentID) {
+	if id == currentID {
 		utils.BadRequest(c, "不能删除自己的账号")
 		return
 	}
@@ -695,6 +689,8 @@ func AdminDeleteUser(c *gin.Context) {
 		utils.InternalError(c, "删除用户失败")
 		return
 	}
+	// 清认证缓存：被删除用户的 token 不应再命中旧缓存
+	middleware.InvalidateUserCache(user.ID)
 	utils.CreateAuditLog(c, "delete_user", "user", uint(id), fmt.Sprintf("删除用户: %s (%s)", user.Username, user.Email))
 	utils.SuccessMessage(c, "用户已删除")
 }
@@ -755,13 +751,12 @@ func AdminDeleteUserDevice(c *gin.Context) {
 }
 
 func AdminToggleUserActive(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 	currentID := c.GetUint("user_id")
-	if id == uint64(currentID) {
+	if id == currentID {
 		utils.BadRequest(c, "不能禁用自己的账号")
 		return
 	}
@@ -988,9 +983,8 @@ func AdminGetAbnormalUsers(c *gin.Context) {
 // ==================== Login As User ====================
 
 func AdminLoginAsUser(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -1034,8 +1028,7 @@ func AdminUpdateUserNotes(c *gin.Context) {
 	var req struct {
 		Notes string `json:"notes"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	db := database.GetDB()
@@ -1288,27 +1281,23 @@ func AdminCreateUser(c *gin.Context) {
 		ExpireTime  *time.Time `json:"expire_time"`
 		DeviceLimit int        `json:"device_limit"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误: "+err.Error())
+	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
 
 	db := database.GetDB()
-	var count int64
-	db.Model(&models.User{}).Where("email = ?", req.Email).Count(&count)
-	if count > 0 {
+	// 查重顺序与错误文案保持原样（先邮箱后用户名）
+	if userExistsBy(db, "email", req.Email) {
 		utils.Conflict(c, "邮箱已存在")
 		return
 	}
-	db.Model(&models.User{}).Where("username = ?", req.Username).Count(&count)
-	if count > 0 {
+	if userExistsBy(db, "username", req.Username) {
 		utils.Conflict(c, "用户名已存在")
 		return
 	}
 
-	hashed, err := utils.HashPassword(req.Password)
-	if err != nil {
-		utils.InternalError(c, "密码加密失败")
+	hashed, ok := hashPasswordOrAbort(c, req.Password)
+	if !ok {
 		return
 	}
 
@@ -1376,16 +1365,14 @@ func AdminCreateUser(c *gin.Context) {
 // ==================== Reset User Password ====================
 
 func AdminResetUserPassword(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 	var req struct {
 		Password string `json:"password" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 
@@ -1396,9 +1383,8 @@ func AdminResetUserPassword(c *gin.Context) {
 		return
 	}
 
-	hashed, err := utils.HashPassword(req.Password)
-	if err != nil {
-		utils.InternalError(c, "密码加密失败")
+	hashed, ok := hashPasswordOrAbort(c, req.Password)
+	if !ok {
 		return
 	}
 	if err := db.Model(&user).Update("password", hashed).Error; err != nil {
@@ -1418,9 +1404,8 @@ func AdminResetUserPassword(c *gin.Context) {
 // ==================== Test Email ====================
 
 func AdminDeleteUserFull(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()
@@ -1429,7 +1414,7 @@ func AdminDeleteUserFull(c *gin.Context) {
 	if userExists {
 		// 自保与管理员保护：不能删除自己，也不能删除其他管理员账号
 		currentID := c.GetUint("user_id")
-		if id == uint64(currentID) {
+		if id == currentID {
 			utils.BadRequest(c, "不能删除自己的账号")
 			return
 		}
@@ -1480,6 +1465,7 @@ func AdminDeleteUserFull(c *gin.Context) {
 	}
 
 	if userExists {
+		middleware.InvalidateUserCache(user.ID)
 		go services.NotifyUserDirect(user.Email, "account_deleted", nil)
 		utils.CreateAuditLog(c, "delete_user_full", "user", uint(id),
 			fmt.Sprintf("完全删除用户: %s (%s)", user.Username, user.Email))
@@ -1498,8 +1484,7 @@ func AdminBatchUserAction(c *gin.Context) {
 		Action  string                 `json:"action" binding:"required"`
 		Data    map[string]interface{} `json:"data"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 	if len(req.UserIDs) == 0 {
@@ -1630,8 +1615,18 @@ func AdminBatchUserAction(c *gin.Context) {
 		return
 	}
 
+	// 批量操作会改动 is_active / password / 等级等认证相关字段，统一清缓存使其立即生效
+	//（review/01-backend.md P2-1：被禁用的账户不应还能拿 5 分钟缓存继续访问）。
+	invalidateUsersCache(req.UserIDs)
 	utils.CreateAuditLog(c, "batch_user_action", "user", 0, fmt.Sprintf("批量操作用户: %s, 影响 %d 个用户", req.Action, affected))
 	utils.Success(c, gin.H{"affected": affected, "action": req.Action})
+}
+
+// invalidateUsersCache 批量清除认证缓存（被禁用/启用/删除/改密的用户立即生效）。
+func invalidateUsersCache(userIDs []uint) {
+	for _, id := range userIDs {
+		middleware.InvalidateUserCache(id)
+	}
 }
 
 // ==================== CSV Export/Import ====================

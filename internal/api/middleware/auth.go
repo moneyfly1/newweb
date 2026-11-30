@@ -174,33 +174,6 @@ func AdminRequired() gin.HandlerFunc {
 	}
 }
 
-// OptionalAuth 可选认证
-func OptionalAuth() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		tokenString := extractToken(c)
-		if tokenString == "" {
-			c.Next()
-			return
-		}
-		claims, err := ParseToken(tokenString)
-		if err != nil {
-			c.Next()
-			return
-		}
-		tokenHash := utils.SHA256Hash(tokenString)
-		if isTokenBlacklisted(tokenHash) {
-			c.Next()
-			return
-		}
-		user, err := getUserByID(claims.UserID)
-		if err == nil && user.IsActive {
-			c.Set("user", user)
-			c.Set("user_id", user.ID)
-		}
-		c.Next()
-	}
-}
-
 func extractToken(c *gin.Context) string {
 	auth := c.GetHeader("Authorization")
 	if strings.HasPrefix(auth, "Bearer ") {

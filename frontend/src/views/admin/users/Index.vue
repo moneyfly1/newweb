@@ -76,15 +76,7 @@
         </div>
 
         <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机固定在底部标签栏上方） -->
-        <BatchSelectBar
-          :total="selection.total.value"
-          :selected-count="selection.count.value"
-          :all-selected="selection.allSelected.value"
-          :indeterminate="selection.indeterminate.value"
-          label="个用户"
-          @toggle-all="selection.toggleAll"
-          @clear="selection.clear"
-        >
+        <BatchSelectBar :selection="selection" label="个用户">
           <n-button size="small" type="success" :disabled="!selection.count.value" @click="handleBatchEnable">批量启用</n-button>
           <n-button size="small" type="warning" :disabled="!selection.count.value" @click="handleBatchDisable">批量禁用</n-button>
           <n-popconfirm @positive-click="doBatchDelete">
@@ -200,13 +192,12 @@
           </div>
         </template>
 
-        <n-pagination
+        <list-pagination
           v-model:page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :item-count="pagination.itemCount"
           :page-sizes="[10, 20, 50, 100]"
           show-size-picker
-          style="margin-top: 16px; justify-content: flex-end"
           @update:page="handlePageChange"
           @update:page-size="handlePageSizeChange"
         />
@@ -341,9 +332,11 @@
 </template>
 
 <script setup>
-import { ref, reactive, h, onActivated, onMounted, computed } from 'vue'
+import { ref, reactive, h, computed } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { NButton, NTag, NIcon, NDropdown, NSpin, useMessage, useDialog } from 'naive-ui'
-import { AddOutline, RefreshOutline, EllipsisVertical, DownloadOutline, CloudUploadOutline, LockOpenOutline } from '@vicons/ionicons5'
+import { AddOutline, RefreshOutline, DownloadOutline, CloudUploadOutline, LockOpenOutline } from '@vicons/ionicons5'
 import {
   listUsers, updateUser, deleteUser, toggleUserActive,
   createUser, resetUserPassword,
@@ -351,13 +344,16 @@ import {
   updateUserLineType, unlockLoginLimit
 } from '@/api/admin'
 import { useTable } from '@/composables/useTable'
+import { LINE_TYPE_OPTIONS as lineTypeOptions, getEffectiveLineType, getLineTypeTag } from '@/utils/userLineType'
 import { useBatchSelection } from '@/composables/useBatchSelection'
 import BatchSelectBar from '@/components/BatchSelectBar.vue'
 import MobileSortSelect from '@/components/MobileSortSelect.vue'
 import { listUserLevels } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
-import { useRoute } from 'vue-router'
+import { startImpersonationFromLoginAs } from '@/utils/impersonation'
+import { clearRequestSessionCache } from '@/utils/request'
+import { useRoute, useRouter } from 'vue-router'
 import { formatCurrency } from '@/utils/amount'
 import { formatFullDateTime } from '@/utils/date'
 import CommonDrawer from '@/components/CommonDrawer.vue'
@@ -371,6 +367,7 @@ const dialog = useDialog()
 const appStore = useAppStore()
 const userStore = useUserStore()
 const route = useRoute()
+const router = useRouter()
 
 // State
 const saving = ref(false)
@@ -466,11 +463,6 @@ const filterValues = reactive({
 const filterConfig = [
   { key: 'status', placeholder: '状态', options: statusOptions },
 ]
-const lineTypeOptions = [
-  { label: '普通线路', key: 'normal' },
-  { label: '仅专线', key: 'dedicated_only' },
-  { label: '专线+普通', key: 'mixed' }
-]
 const formRules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   email: [
@@ -495,21 +487,6 @@ const formRulesComputed = computed(() => {
   return rules
 })
 
-const getCustomNodeCount = (row) => Number(row?.custom_node_count || row?.custom_nodes_count || row?.dedicated_node_count || 0)
-const isDedicatedUser = (row) => Boolean(row?.has_custom_nodes) || getCustomNodeCount(row) > 0
-const getEffectiveLineType = (row) => {
-  if (['normal', 'dedicated_only', 'mixed'].includes(row?.line_type)) return row.line_type
-  if (['normal', 'dedicated_only', 'mixed'].includes(row?.special_node_subscription_type)) return row.special_node_subscription_type
-  if (row?.dedicated_only) return 'dedicated_only'
-  if (isDedicatedUser(row)) return 'mixed'
-  return 'normal'
-}
-const getLineTypeTag = (row) => {
-  const lineType = getEffectiveLineType(row)
-  if (lineType === 'dedicated_only') return { text: '仅专线', type: 'warning' }
-  if (lineType === 'mixed') return { text: '专线+普通', type: 'success' }
-  return { text: '普通线路', type: 'default' }
-}
 
 // Action dropdown options builder
 const actionOptions = (row) => [
@@ -795,15 +772,31 @@ const handleToggleActive = (row) => {
   })
 }
 
+/**
+ * 「以用户身份查看」（per-tab 旁观会话，见 utils/impersonation.ts）。
+ *
+ * 为什么彻底改成 sessionStorage：
+ *  旧实现把「被观察用户的 token/refresh_token/user_info」写进同源 localStorage，
+ *  而 localStorage 所有标签页共享 —— 管理员自己的后台标签页一刷新就会变成被观察用户，
+ *  返回后台还要把管理员 token 写回去（互相覆盖、refresh_token 容易串、其它标签页被污染）。
+ * 现在：
+ *  - 旁观会话只写本标签页 sessionStorage：{ token, refresh_token, user_info, admin_snapshot }；
+ *  - localStorage 的管理员会话完全不动（其它后台标签页/重启浏览器都安全）；
+ *  - 当前标签页直接跳到前台用户视图（不再 window.open 新标签页）；
+ *  - 返回后台时清掉 sessionStorage 里的旁观会话即可（UserLayout 横幅）。
+ */
 const handleLoginAs = async (row) => {
   try {
     const res = await loginAsUser(row.id)
-    const { access_token, user } = res.data
-    localStorage.setItem('admin_token', localStorage.getItem('token') || '')
-    localStorage.setItem('admin_user', localStorage.getItem('user') || '')
-    localStorage.setItem('token', access_token)
-    localStorage.setItem('user', JSON.stringify(user))
-    window.open('/', '_blank')
+    // 公共调用见 utils/impersonation.ts#startImpersonationFromLoginAs（与 admin/subscriptions 共用）
+    if (!startImpersonationFromLoginAs(res)) {
+      message.error('当前浏览器不支持标签页级会话（隐私模式可能禁用 sessionStorage）')
+      return
+    }
+    clearRequestSessionCache()
+    // 同一标签页切换到前台用户视图：同步 store 身份后跳转（不再 window.open 新标签页）
+    userStore.syncImpersonation()
+    router.push('/')
   } catch (error) {
     message.error('登录失败')
   }
@@ -1009,20 +1002,19 @@ const handleViewDetail = (row) => {
   userDetailDrawerRef.value?.open(row.id || row.user_id)
 }
 
-onMounted(async () => {
-  await fetchUsers()
-  // 如果 URL 中有 userId 参数，自动打开该用户详情
-  const userId = route.query.userId
-  if (userId) {
-    const user = users.value.find(u => u.id === Number(userId))
-    handleViewDetail(user || { id: Number(userId) })
-  }
-})
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  fetchUsers()
-})
+// 首屏：拉列表 + 按 URL 的 userId 自动打开详情；KeepAlive 切回时只静默刷新列表
+usePageLoad(
+  async () => {
+    await fetchUsers()
+    // 如果 URL 中有 userId 参数，自动打开该用户详情
+    const userId = route.query.userId
+    if (userId) {
+      const user = users.value.find(u => u.id === Number(userId))
+      handleViewDetail(user || { id: Number(userId) })
+    }
+  },
+  { refresh: () => { fetchUsers() } },
+)
 </script>
 
 <style scoped>

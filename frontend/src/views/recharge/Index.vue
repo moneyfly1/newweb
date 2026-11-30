@@ -8,15 +8,7 @@
 
       <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机端自动变成固定在底部的操作栏）。
            只有「待支付」的充值记录能取消，所以选择范围就是待支付列表本身。 -->
-      <BatchSelectBar
-        :total="selection.total.value"
-        :selected-count="selection.count.value"
-        :all-selected="selection.allSelected.value"
-        :indeterminate="selection.indeterminate.value"
-        label="条待支付充值"
-        @toggle-all="selection.toggleAll"
-        @clear="selection.clear"
-      >
+      <BatchSelectBar :selection="selection" label="条待支付充值">
         <n-button size="small" type="error" :disabled="!selection.count.value" @click="handleBatchCancel">
           批量取消
         </n-button>
@@ -115,13 +107,7 @@
 
           <div>
             <div class="section-label">支付方式</div>
-            <n-radio-group v-model:value="paymentMethodId">
-              <n-space>
-                <n-radio v-for="pm in paymentMethods" :key="pm.id" :value="pm.id">
-                  {{ getPaymentLabel(pm.pay_type) }}
-                </n-radio>
-              </n-space>
-            </n-radio-group>
+            <PaymentMethodPicker v-model="paymentMethodValue" :methods="paymentMethods" :balance-enabled="false" />
             <div v-if="paymentMethods.length === 0 && !loading" style="color: var(--text-color-secondary); font-size: 14px; margin-top: 8px;">
               暂无可用支付方式，请联系管理员
             </div>
@@ -158,119 +144,40 @@
         </n-descriptions>
         <div>
           <div class="section-label">支付方式</div>
-          <n-radio-group v-model:value="pendingPayMethodId">
-            <n-space>
-              <n-radio v-for="pm in paymentMethods" :key="pm.id" :value="pm.id">
-                {{ getPaymentLabel(pm.pay_type) }}
-              </n-radio>
-            </n-space>
-          </n-radio-group>
+          <PaymentMethodPicker v-model="pendingPayMethodValue" :methods="paymentMethods" :balance-enabled="false" />
         </div>
       </n-space>
     </common-drawer>
 
     <!-- 扫码支付 Drawer -->
-    <common-drawer
+    <PaymentQrDrawer
       v-model:show="showQrModal"
-      title="扫码支付"
-      :width="400"
-      :mask-closable="false"
-      show-footer
-      :show-confirm="false"
-      cancel-text="取消支付"
-      @cancel="showQrModal = false"
+      :pay-url="qrUrl"
+      :pay-type="qrPayType"
+      :polling="pollingStatus"
+      hint="支付后通常 1–5 秒到账，如未更新可继续刷新状态"
       @after-leave="stopPolling"
-    >
-      <div style="text-align: center;">
-        <p style="margin-bottom: 16px; color: var(--text-color-secondary);">请使用支付宝扫描下方二维码完成支付</p>
-        <canvas ref="qrCanvas" style="margin: 0 auto; display: block;"></canvas>
-        <p style="margin-top: 16px; color: var(--text-color-secondary); font-size: 13px;">支付后通常 1–5 秒到账，如未更新可继续刷新状态</p>
-        <n-spin v-if="pollingStatus" size="small" style="margin-top: 8px;" />
-      </div>
-    </common-drawer>
+    />
 
     <!-- 加密货币支付 Drawer -->
-    <common-drawer
+    <PaymentCryptoDrawer
       v-model:show="showCryptoDrawer"
-      title="加密货币支付"
-      :width="480"
-      :mask-closable="false"
-      show-footer
-      confirm-text="我已转账"
+      :info="cryptoInfo"
+      :polling="pollingStatus"
+      hint="请务必确认网络和币种正确，转账错误无法找回。转账完成后请点击「我已转账」，管理员确认到账后将为您充值。"
       @confirm="handleCryptoTransferred"
-      @cancel="showCryptoDrawer = false"
       @after-leave="stopPolling"
-    >
-      <div v-if="cryptoInfo" style="text-align: left;">
-        <p style="margin-bottom: 16px; color: var(--text-color-secondary);">请转账以下金额到指定钱包地址</p>
-        <n-descriptions :column="1" bordered size="small">
-          <n-descriptions-item label="网络">{{ cryptoInfo.network }}</n-descriptions-item>
-          <n-descriptions-item label="币种">{{ cryptoInfo.currency }}</n-descriptions-item>
-          <n-descriptions-item label="转账金额">
-            <span style="color: var(--danger-color); font-size: 18px; font-weight: bold;">{{ cryptoInfo.amount_usdt }} {{ cryptoInfo.currency }}</span>
-          </n-descriptions-item>
-          <n-descriptions-item label="收款地址">
-            <div style="word-break: break-all; font-family: monospace; font-size: 13px;">{{ cryptoInfo.wallet_address }}</div>
-          </n-descriptions-item>
-        </n-descriptions>
-        <div style="margin-top: 16px; text-align: center;">
-          <canvas ref="cryptoQrCanvas" style="margin: 0 auto;"></canvas>
-        </div>
-        <n-alert type="warning" :bordered="false" style="margin-top: 12px;" size="small">
-          请务必确认网络和币种正确，转账错误无法找回。转账完成后请点击下方按钮，管理员将在确认到账后为您充值。
-        </n-alert>
-        <n-spin v-if="pollingStatus" size="small" style="margin-top: 8px;" />
-      </div>
-    </common-drawer>
-
-    <!-- 手机支付 Drawer -->
-    <common-drawer
-      v-model:show="showMobilePayModal"
-      title="手机支付"
-      :width="400"
-      :mask-closable="false"
-      show-footer
-      :show-confirm="false"
-      cancel-text="取消支付"
-      @cancel="showMobilePayModal = false"
-      @after-leave="stopPolling"
-    >
-      <div style="text-align: center; padding: 24px 0;">
-        <p style="margin-bottom: 20px; color: var(--text-color); font-size: 15px;">请点击下方按钮完成支付</p>
-        <n-button type="primary" size="large" block tag="a" :href="mobilePayUrl" target="_blank">
-          打开支付 App 付款
-        </n-button>
-        <p style="margin-top: 16px; color: var(--text-color-secondary); font-size: 13px;">支付完成后将自动更新余额...</p>
-        <n-spin v-if="pollingStatus" size="small" style="margin-top: 8px;" />
-      </div>
-    </common-drawer>
+    />
 
     <!-- 码支付网页 Drawer -->
-    <common-drawer
+    <PaymentCodepayDrawer
       v-model:show="showCodepayModal"
-      title="码支付"
-      :width="500"
-      :mask-closable="false"
-      show-footer
-      :show-confirm="false"
-      cancel-text="取消支付"
-      @cancel="showCodepayModal = false"
+      :pay-url="codepayUrl"
+      :polling="pollingStatus"
+      hint="支付完成后系统会自动更新余额，若未到账请稍后刷新充值页面"
       @after-leave="stopPolling"
-    >
-      <div style="text-align: center; padding: 24px 0;">
-        <p style="margin-bottom: 20px; color: var(--text-color-secondary); font-size: 15px;">请在新打开的页面中完成支付</p>
-        <n-button type="primary" size="large" @click="openCodepayWindow">
-          打开支付页面
-        </n-button>
-        <p style="margin-top: 20px; color: var(--text-color-secondary); font-size: 13px;">
-          如果页面被浏览器拦截，请允许弹出窗口
-        </p>
-        <p style="margin-top: 16px; color: var(--text-color-secondary); font-size: 13px;">
-          支付完成后系统会自动更新余额，若未到账请稍后刷新充值页面
-        </p>
-        <n-spin v-if="pollingStatus" size="small" style="margin-top: 12px;" />
-      </div>
-    </common-drawer>
+    />
+
     <!-- 充值成功提示 -->
     <common-drawer
       v-model:show="showRechargeSuccess"
@@ -296,22 +203,26 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { useMessage, useDialog } from 'naive-ui'
 import { TimeOutline } from '@vicons/ionicons5'
-import QRCode from 'qrcode'
 import { getPaymentMethods, createRecharge, listRechargeRecords, getRechargeStatus, cancelRecharge, createRechargePayment } from '@/api/common'
 import { getDashboardInfo } from '@/api/user'
 import { useAppStore } from '@/stores/app'
-import { safeRedirect } from '@/utils/security'
-import { isQrCodeUrl, isCodepayPayType, isCodepayPageUrl } from '@/utils/payment'
+import { isCodepayPayType } from '@/utils/payment'
 import { formatAmount, formatCurrency } from '@/utils/amount'
 import { getErrorMessage } from '@/utils/error'
 import { formatDateTime } from '@/utils/date'
 import CommonDrawer from '@/components/CommonDrawer.vue'
+import PaymentQrDrawer from '@/components/PaymentQrDrawer.vue'
+import PaymentCodepayDrawer from '@/components/PaymentCodepayDrawer.vue'
+import PaymentCryptoDrawer from '@/components/PaymentCryptoDrawer.vue'
 import BatchSelectBar from '@/components/BatchSelectBar.vue'
 import { useBatchSelection } from '@/composables/useBatchSelection'
 import { usePageLoading } from '@/composables/usePageLoading'
+import { usePolling } from '@/composables/usePolling'
+import { usePaymentFlow } from '@/composables/usePaymentFlow'
+import PaymentMethodPicker from '@/components/PaymentMethodPicker.vue'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -324,6 +235,11 @@ const rechargeSuccessInfo = ref<{ amount: number; balance: string } | null>(null
 const balance = ref('0.00')
 const amount = ref<number | null>(null)
 const paymentMethodId = ref<number | null>(null)
+/** 支付方式选择器用字符串值（'pm_<id>'），与页面的 number id 互转，避免改支付参数口径 */
+const paymentMethodValue = computed({
+  get: () => (paymentMethodId.value ? 'pm_' + paymentMethodId.value : ''),
+  set: (v: string) => { paymentMethodId.value = v.startsWith('pm_') ? Number(v.slice(3)) : null },
+})
 const paymentMethods = ref<any[]>([])
 const presetAmounts = [10, 50, 100, 200, 500]
 
@@ -332,6 +248,10 @@ const pendingRecords = ref<any[]>([])
 const showPayDrawer = ref(false)
 const pendingTarget = ref<any>(null)
 const pendingPayMethodId = ref<number | null>(null)
+const pendingPayMethodValue = computed({
+  get: () => (pendingPayMethodId.value ? 'pm_' + pendingPayMethodId.value : ''),
+  set: (v: string) => { pendingPayMethodId.value = v.startsWith('pm_') ? Number(v.slice(3)) : null },
+})
 const payingPending = ref(false)
 
 // 全选 / 多选：唯一的选择状态，桌面待支付列表与手机卡片共用
@@ -339,34 +259,33 @@ const payingPending = ref(false)
 // 所以选择范围即整表。
 const selection = useBatchSelection<any>(() => pendingRecords.value)
 
-// QR / 手机
-const showQrModal = ref(false)
-const showMobilePayModal = ref(false)
-const showCodepayModal = ref(false)
-const qrCanvas = ref<HTMLCanvasElement | null>(null)
-const mobilePayUrl = ref('')
-const codepayUrl = ref('')
-const pollingStatus = ref(false)
-// 加密货币支付
-const showCryptoDrawer = ref(false)
-const cryptoInfo = ref<any>(null)
-const cryptoQrCanvas = ref<HTMLCanvasElement | null>(null)
-let pollTimer: ReturnType<typeof setInterval> | null = null
-const currentPollRecordId = ref<number | null>(null)
-let pollAttempts = 0
-const maxPollAttempts = 20
+// 支付展示状态（二维码 / 码支付收银台 / 加密货币）统一由 usePaymentFlow 持有
+const {
+  showQr: showQrModal,
+  showCodepay: showCodepayModal,
+  qrUrl,
+  qrPayType,
+  codepayUrl,
+  showCrypto: showCryptoDrawer,
+  cryptoInfo,
+  openCrypto,
+  dispatch: dispatchPayment,
+} = usePaymentFlow()
 
-const getPaymentLabel = (payType: string) => {
-  const labels: Record<string, string> = { epay: '在线支付', alipay: '支付宝', wxpay: '微信支付', qqpay: 'QQ支付', stripe: 'Stripe', codepay: '码支付', codepay_alipay: '码支付-支付宝', codepay_wxpay: '码支付-微信' }
-  return labels[payType] || payType
-}
+/** 当前轮询的充值记录 id（keep-alive 离开/回来时用于续传） */
+const currentPollRecordId = ref<number | null>(null)
+/** 最近一次查询到的「已支付」状态（成功回调里用于组装到账提示） */
+const lastPaidStatus = ref<any>(null)
+
 
 const isCodepayMethod = (methodId?: number | null) => {
   const method = paymentMethods.value.find(pm => pm.id === methodId)
   return isCodepayPayType(method?.pay_type)
 }
 
+let loadSeq = 0
 const loadData = async () => {
+  const seq = ++loadSeq
   beginLoad(paymentMethods.value.length > 0)
   try {
     const [dashRes, pmRes, rcRes] = await Promise.all([
@@ -374,6 +293,7 @@ const loadData = async () => {
       getPaymentMethods(),
       listRechargeRecords({ page: 1, page_size: 20, status: 'pending' }),
     ])
+    if (seq !== loadSeq) return
     balance.value = formatAmount(dashRes.data?.balance ?? 0)
     const pmData = pmRes.data || {}
     paymentMethods.value = pmData.methods || []
@@ -383,35 +303,46 @@ const loadData = async () => {
     }
     pendingRecords.value = rcRes.data?.items || []
   } catch (e: any) {
-    message.error(getErrorMessage(e, '加载数据失败'))
+    if (seq === loadSeq) message.error(getErrorMessage(e, '加载数据失败'))
   } finally {
-    endLoad()
+    if (seq === loadSeq) endLoad()
   }
 }
 
-const openCodepayWindow = () => {
-  if (codepayUrl.value) {
-    window.open(codepayUrl.value, '_blank', 'width=800,height=700,scrollbars=yes,resizable=yes')
-  }
-}
 
-const checkRechargeStatus = async (recordId: number) => {
-  const res = await getRechargeStatus(recordId)
-  if (res.data?.status === 'paid') {
-    stopPolling()
+// 轮询统一走 composables/usePolling（记录 id 固化在 currentPollRecordId + 序号守卫 + 网络容错）
+const { polling: pollingStatus, start: startPoll, stop: stopPolling } = usePolling({
+  interval: 3000,
+  maxAttempts: 20,
+  fetcher: async () => {
+    const recordId = currentPollRecordId.value
+    if (!recordId) return false
+    const res = await getRechargeStatus(recordId)
+    if (res.data?.status === 'paid') {
+      lastPaidStatus.value = res.data
+      return true
+    }
+    return false
+  },
+  onSuccess: async () => {
     showQrModal.value = false
-    showMobilePayModal.value = false
     showCodepayModal.value = false
     await loadData()
     rechargeSuccessInfo.value = {
-      amount: Number(res.data?.amount || amount.value || pendingTarget.value?.amount || 0),
+      amount: Number(lastPaidStatus.value?.amount || amount.value || pendingTarget.value?.amount || 0),
       balance: balance.value,
     }
     showRechargeSuccess.value = true
     message.success('充值成功，余额已到账')
-    return true
-  }
-  return false
+  },
+  onTimeout: () => message.warning('充值结果确认较慢，支付已提交，请稍后刷新充值页面查看状态'),
+  onError: () => message.warning('充值结果确认较慢，支付已提交，请稍后刷新充值页面查看状态'),
+})
+
+const startPolling = (recordId: number) => {
+  currentPollRecordId.value = recordId
+  // 旧实现发起时立刻查一次，再进入 3s 循环；保持同样的时序
+  startPoll({ immediate: true })
 }
 
 // keep-alive 缓存：离开页面停轮询，回来续（避免后台空转打接口）
@@ -428,54 +359,6 @@ onActivated(() => {
   }
 })
 
-const startPolling = (recordId: number) => {
-  currentPollRecordId.value = recordId
-  stopPolling()
-  pollAttempts = 0
-  pollingStatus.value = true
-  checkRechargeStatus(recordId).catch(() => {})
-  const pollOnce = async () => {
-    if (!pollingStatus.value) return
-    pollAttempts += 1
-    try {
-      const handled = await checkRechargeStatus(recordId)
-      if (handled) {
-        return
-      }
-      if (pollAttempts >= maxPollAttempts) {
-        stopPolling()
-        message.warning('充值结果确认较慢，支付已提交，请稍后刷新充值页面查看状态')
-        return
-      }
-    } catch {
-      if (pollAttempts >= maxPollAttempts) {
-        stopPolling()
-        message.warning('充值结果确认较慢，支付已提交，请稍后刷新充值页面查看状态')
-        return
-      }
-    }
-    if (pollingStatus.value) {
-      pollTimer = setTimeout(pollOnce, 3000)
-    }
-  }
-  pollTimer = setTimeout(pollOnce, 3000)
-}
-
-const stopPolling = () => {
-  pollingStatus.value = false
-  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null }
-}
-
-// 加密货币支付：打开时渲染钱包地址二维码
-watch(showCryptoDrawer, async (val) => {
-  if (val && cryptoInfo.value?.wallet_address) {
-    await nextTick()
-    if (cryptoQrCanvas.value) {
-      QRCode.toCanvas(cryptoQrCanvas.value, cryptoInfo.value.wallet_address, { width: 200, margin: 2 })
-    }
-  }
-})
-
 const handleCryptoTransferred = () => {
   message.success('已记录，管理员确认到账后将为您充值')
   showCryptoDrawer.value = false
@@ -483,45 +366,6 @@ const handleCryptoTransferred = () => {
   loadData()
 }
 
-const handlePayUrl = async (payUrl: string, recordId: number, paymentMode?: 'qrcode' | 'page' | 'redirect', forceCodepayPopup = false) => {
-  if (forceCodepayPopup && (paymentMode === 'qrcode' || isQrCodeUrl(payUrl))) {
-    if (appStore.isMobile) {
-      mobilePayUrl.value = payUrl
-      showMobilePayModal.value = true
-    } else {
-      showQrModal.value = true
-      await nextTick()
-      if (qrCanvas.value) QRCode.toCanvas(qrCanvas.value, payUrl, { width: 240, margin: 2 })
-    }
-    startPolling(recordId)
-    return
-  }
-  if (forceCodepayPopup || paymentMode === 'page' || isCodepayPageUrl(payUrl)) {
-    codepayUrl.value = payUrl
-    showCodepayModal.value = true
-    await nextTick()
-    openCodepayWindow()
-    startPolling(recordId)
-    return
-  }
-  if (paymentMode === 'redirect') {
-    safeRedirect(payUrl)
-    return
-  }
-  if (paymentMode === 'qrcode' || isQrCodeUrl(payUrl)) {
-    if (appStore.isMobile) {
-      mobilePayUrl.value = payUrl
-      showMobilePayModal.value = true
-    } else {
-      showQrModal.value = true
-      await nextTick()
-      if (qrCanvas.value) QRCode.toCanvas(qrCanvas.value, payUrl, { width: 240, margin: 2 })
-    }
-    startPolling(recordId)
-    return
-  }
-  safeRedirect(payUrl, () => { window.open(payUrl, '_blank', 'noopener'); message.info('正在新窗口打开支付页面，请完成支付') })
-}
 
 const handleRecharge = async () => {
   if (!amount.value || !paymentMethodId.value) {
@@ -537,13 +381,19 @@ const handleRecharge = async () => {
     const paymentMode = data?.payment_mode
     const recordId = data?.record?.id || data?.id || 0
     if (data?.pay_type === 'crypto' && data?.crypto_info) {
-      cryptoInfo.value = data.crypto_info
-      showCryptoDrawer.value = true
-      startPolling(recordId)
+      openCrypto(data.crypto_info, () => startPolling(recordId))
       return
     }
     if (payUrl) {
-      await handlePayUrl(payUrl, recordId, paymentMode, isCodepayMethod(paymentMethodId.value) || isCodepayPayType(data?.pay_type))
+      dispatchPayment(
+        payUrl,
+        {
+          paymentMode,
+          payType: data?.pay_type,
+          forceCodepayPopup: isCodepayMethod(paymentMethodId.value) || isCodepayPayType(data?.pay_type),
+        },
+        () => startPolling(recordId),
+      )
     } else {
       message.success('充值订单已创建，请等待处理')
       loadData()
@@ -575,13 +425,19 @@ const handlePendingPay = async () => {
     const payUrl = res.data?.payment_url
     const paymentMode = res.data?.payment_mode
     if (res.data?.pay_type === 'crypto' && res.data?.crypto_info) {
-      cryptoInfo.value = res.data.crypto_info
-      showCryptoDrawer.value = true
-      startPolling(pendingTarget.value.id)
+      openCrypto(res.data.crypto_info, () => startPolling(pendingTarget.value.id))
       return
     }
     if (payUrl) {
-      await handlePayUrl(payUrl, pendingTarget.value.id, paymentMode, isCodepayMethod(pendingPayMethodId.value) || isCodepayPayType(res.data?.pay_type))
+      dispatchPayment(
+        payUrl,
+        {
+          paymentMode,
+          payType: res.data?.pay_type,
+          forceCodepayPopup: isCodepayMethod(pendingPayMethodId.value) || isCodepayPayType(res.data?.pay_type),
+        },
+        () => startPolling(pendingTarget.value.id),
+      )
     } else {
       message.info('支付订单已创建，请等待处理')
     }
@@ -627,6 +483,12 @@ const handleBatchCancel = () => {
 
 onUnmounted(() => { stopPolling() })
 onMounted(() => { loadData() })
+// 页面被 keep-alive 缓存：再次激活时静默刷新待支付列表与余额（首次激活由 onMounted 负责）
+let rechargeActivatedOnce = false
+onActivated(() => {
+  if (!rechargeActivatedOnce) { rechargeActivatedOnce = true; return }
+  loadData()
+})
 </script>
 
 <style scoped>

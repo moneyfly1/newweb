@@ -38,7 +38,7 @@
             <suspense>
               <template #default>
                 <transition name="page-slide" mode="out-in">
-                  <keep-alive :include="adminCachedViews">
+                  <keep-alive :include="adminCachedViews" :max="20">
                     <component :is="Component" />
                   </keep-alive>
                 </transition>
@@ -73,7 +73,7 @@
           <suspense>
             <template #default>
               <transition name="page-slide" mode="out-in">
-                <keep-alive :include="adminCachedViews">
+                <keep-alive :include="adminCachedViews" :max="20">
                   <component :is="Component" />
                 </keep-alive>
               </transition>
@@ -84,7 +84,7 @@
       </div>
     </n-layout-content>
     <div class="mobile-tabbar">
-      <div v-for="tab in mobileTabs" :key="tab.key" class="mobile-tab" :class="{ active: activeKey === tab.key || (tab.key === 'more' && showDrawer) }" @click="handleMenuClick(tab.key)">
+      <div v-for="tab in mobileTabs" :key="tab.key" class="mobile-tab" :class="{ active: activeTabKey === tab.key || (tab.key === 'more' && showDrawer) }" @click="handleMenuClick(tab.key)">
         <n-icon :size="22" :component="tab.iconMore || tab.icon" />
         <span class="mobile-tab-label">{{ tab.label }}</span>
       </div>
@@ -96,23 +96,8 @@
     </n-drawer>
   </n-layout>
 
-  <!-- Theme Picker Drawer -->
-  <n-drawer v-model:show="showThemeDrawer" placement="right" :width="appStore.isMobile ? 'calc(100vw - 24px)' : 280" :style="appStore.isMobile ? { margin: '12px 12px 12px 0', borderRadius: '18px', overflow: 'hidden' } : undefined">
-    <n-drawer-content title="选择主题">
-      <div class="theme-picker-grid">
-        <div
-          v-for="t in appStore.availableThemes"
-          :key="t.value"
-          class="theme-picker-item"
-          :class="{ active: appStore.currentTheme === t.value }"
-          @click="appStore.setTheme(t.value)"
-        >
-          <div class="theme-picker-color" :style="{ background: t.color }"></div>
-          <span class="theme-picker-label">{{ t.label }}</span>
-        </div>
-      </div>
-    </n-drawer-content>
-  </n-drawer>
+  <!-- Theme Picker Drawer（公共组件：与 UserLayout 共用） -->
+  <ThemePickerDrawer v-model:show="showThemeDrawer" />
 
   <!-- Change Password Modal -->
   <n-modal v-model:show="showPwdModal" preset="card" title="修改密码" :style="{ width: appStore.isMobile ? '90%' : '420px' }">
@@ -147,6 +132,7 @@ import {
   MenuOutline, EllipsisVertical,
 } from '@vicons/ionicons5'
 import { useAppStore } from '@/stores/app'
+import ThemePickerDrawer from '@/components/ThemePickerDrawer.vue'
 import { useUserStore } from '@/stores/user'
 import { changePassword } from '@/api/user'
 import { preloadRouteComponent } from '@/router'
@@ -161,13 +147,16 @@ const userStore = useUserStore()
 const message = useMessage()
 const showDrawer = ref(false)
 
-// 管理端页面缓存名单：切换菜单时不销毁组件，返回时即时显示（配合各页 onActivated 静默刷新数据）
+// 管理端页面缓存名单：切换菜单时不销毁组件，返回时即时显示（配合各页 onActivated 静默刷新数据）。
+// 组件 name 由 router/index.ts 的懒加载包装统一注入（否则 views/**/Index.vue 全叫 "Index"，
+// 名单永远匹配不上）。只保留「有 onActivated 刷新」的页面：AdminDashboard / AdminSettings /
+// AdminStats / AdminLogs 目前只在 onMounted 拉数据，缓存后回来会显示旧数据，故不加回名单。
 const adminCachedViews = [
-  'AdminDashboard', 'AdminUsers', 'AdminAbnormalUsers', 'AdminOrders',
+  'AdminUsers', 'AdminAbnormalUsers', 'AdminOrders',
   'AdminPackages', 'AdminNodes', 'AdminCustomNodes', 'AdminConfigUpdate',
   'AdminSubscriptions', 'AdminCoupons', 'AdminTickets', 'AdminLevels',
-  'AdminRedeem', 'AdminInvites', 'AdminMysteryBox', 'AdminSettings',
-  'AdminAnnouncements', 'AdminStats', 'AdminLogs', 'AdminEmailQueue',
+  'AdminRedeem', 'AdminInvites', 'AdminMysteryBox',
+  'AdminAnnouncements', 'AdminEmailQueue',
 ]
 
 // 初始化通知并启动轮询
@@ -250,6 +239,16 @@ const menuOptions = [
 
 const activeKey = computed(() => route.name as string)
 
+// 手机底部 tab 高亮分组：4 个 tab 里只有仪表盘/用户/订阅是独立 tab，其余后台页面
+// （节点/订单/套餐/设置/公告/优惠券/促销/知识库/统计/日志/工单…）都归到「更多」。
+const adminTabGroup: Record<string, string> = {
+  AdminDashboard: 'AdminDashboard',
+  AdminUsers: 'AdminUsers',
+  AdminAbnormalUsers: 'AdminUsers',
+  AdminSubscriptions: 'AdminSubscriptions',
+}
+const activeTabKey = computed(() => adminTabGroup[String(route.name || '')] || 'more')
+
 // 手机端顶部栏标题：显示当前页面名字（App 顶部显示的就是「你在哪」）。
 // 菜单项的 label 是渲染函数（带预加载交互），不能直接当文字用，所以这里单独维护一份映射。
 const pageTitles: Record<string, string> = {
@@ -265,6 +264,8 @@ const pageTitles: Record<string, string> = {
   AdminSettings: '系统设置',
   AdminAnnouncements: '公告管理',
   AdminCoupons: '优惠券',
+  AdminPromotions: '促销活动',
+  AdminKnowledge: '知识库',
   AdminInvites: '邀请码管理',
   AdminRedeem: '卡密管理',
   AdminMysteryBox: '盲盒管理',
@@ -374,15 +375,4 @@ function handleUserMenu(key: string) {
 .mobile-tab.active { color: var(--primary-color, var(--primary-color)); background: var(--primary-color-soft, rgba(102,126,234,0.08)); }
 .mobile-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1; }
 
-/* Theme Picker */
-.theme-picker-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-.theme-picker-item {
-  display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-height: 56px;
-  border-radius: 8px; cursor: pointer; border: 2px solid transparent;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease; background: var(--primary-color-soft, rgba(102,126,234,0.08));
-}
-.theme-picker-item:hover { border-color: var(--primary-color, var(--primary-color))66; }
-.theme-picker-item.active { border-color: var(--primary-color, var(--primary-color)); background: var(--primary-color, var(--primary-color))11; }
-.theme-picker-color { width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(0,0,0,0.1); }
-.theme-picker-label { font-size: 13px; }
 </style>

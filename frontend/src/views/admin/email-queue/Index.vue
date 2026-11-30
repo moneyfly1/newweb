@@ -93,15 +93,7 @@
         </div>
 
         <!-- 全选 / 批量操作：公共组件（桌面在表格上方，手机固定在底部标签栏上方） -->
-        <BatchSelectBar
-          :total="selection.total.value"
-          :selected-count="selection.count.value"
-          :all-selected="selection.allSelected.value"
-          :indeterminate="selection.indeterminate.value"
-          label="封邮件"
-          @toggle-all="selection.toggleAll"
-          @clear="selection.clear"
-        >
+        <BatchSelectBar :selection="selection" label="封邮件">
           <n-button size="small" type="error" :disabled="!selection.count.value" @click="handleBatchDelete">批量删除</n-button>
         </BatchSelectBar>
         <template v-if="!appStore.isMobile">
@@ -161,13 +153,12 @@
         </template>
 
         <!-- Pagination -->
-        <n-pagination
+        <list-pagination
           v-model:page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :item-count="pagination.itemCount"
           :page-sizes="[10, 20, 50, 100]"
           show-size-picker
-          style="margin-top: 16px; justify-content: flex-end"
           @update:page="handlePageChange"
           @update:page-size="handlePageSizeChange"
         />
@@ -177,7 +168,8 @@
     <!-- Detail Modal -->
     <n-modal v-model:show="showDetail" preset="card" title="邮件详情" style="width: 720px; max-width: 95vw;" :segmented="{ content: 'soft' }">
       <template v-if="detailItem">
-        <n-descriptions :column="2" label-placement="left" bordered size="small">
+        <!-- 手机端单列：95vw 弹窗里两列 + 左对齐 label 会把邮箱/主题挤成多行 -->
+        <n-descriptions :column="appStore.isMobile ? 1 : 2" label-placement="left" bordered size="small">
           <n-descriptions-item label="ID">{{ detailItem.id }}</n-descriptions-item>
           <n-descriptions-item label="状态">
             <n-tag :type="getStatusType(detailItem.status)" size="small">{{ getStatusText(detailItem.status) }}</n-tag>
@@ -216,7 +208,9 @@
 </template>
 
 <script setup>
-import { ref, h, onActivated, onMounted, computed } from 'vue'
+import { ref, h, computed } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { NButton, NTag, NSpace, NIcon, NText, useMessage, useDialog } from 'naive-ui'
 import {
   MailOutline,
@@ -502,18 +496,17 @@ const handleBatchDelete = () => {
   })
 }
 
-onMounted(() => {
-  fetchEmails()
-  // 单独获取全队列统计（列表接口附带 stats 字段）
-  listEmailQueue({ page: 1, page_size: 1 }) .then((res) => {
-    if (res?.data?.stats) queueStats.value = res.data.stats
-  }).catch(() => {})
-})
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => {
-  fetchEmails()
-})
+// 首屏：列表 + 额外拉一次全队列统计；KeepAlive 切回只静默刷新列表
+usePageLoad(
+  () => {
+    fetchEmails()
+    // 单独获取全队列统计（列表接口附带 stats 字段）
+    listEmailQueue({ page: 1, page_size: 1 }) .then((res) => {
+      if (res?.data?.stats) queueStats.value = res.data.stats
+    }).catch(() => {})
+  },
+  { refresh: () => { fetchEmails() } },
+)
 </script>
 
 <style scoped>
@@ -533,23 +526,9 @@ onActivated(() => {
   background: linear-gradient(135deg, #fa709a 0%, #fee140 100%);
 }
 
-.stat-content {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  position: relative;
-  z-index: 1;
-}
-
+/* .stat-content / .stat-icon 基础样式见全局 styles/unified.css，这里只保留本页图标圆角差异 */
 .stat-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
 }
 
 .stat-card-blue .stat-icon {

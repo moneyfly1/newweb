@@ -9,6 +9,7 @@
  * 统一后所有页面共用一套规则，避免同类问题再次出现。
  */
 
+import { formatDateTime as formatDateTimeBase } from './date'
 /** ISO 3166-1 alpha-2 → 中文名（优先于 Intl，保证港澳台等口径一致） */
 const countryNameMap: Record<string, string> = {
   CN: '中国', HK: '中国香港', MO: '中国澳门', TW: '中国台湾',
@@ -127,15 +128,11 @@ export function formatSize(size?: number | null, empty = '-'): string {
 }
 
 
-/** 统一日期时间格式化（Intl.DateTimeFormat，避免各页面手写 toLocaleString 格式不一致） */
-const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
-  year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-})
-
+/**
+ * 统一日期时间格式化（带秒）。
+ * 实现已收敛到 utils/date.ts 的 formatDateTime（全站唯一实现），这里只保留
+ * 「后台列表需要秒」的调用口径，避免两份格式化逻辑各写一遍后输出不一致。
+ */
 export function formatDateTime(value: string | number | Date | null | undefined): string {
-  if (!value) return '-'
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return '-'
-  return dateTimeFormatter.format(d)
+  return formatDateTimeBase(value, { seconds: true })
 }

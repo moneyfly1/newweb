@@ -114,23 +114,19 @@ func Register(c *gin.Context) {
 		}
 	}
 
-	// 检查用户名和邮箱是否已存在
-	var count int64
-	db.Model(&models.User{}).Where("username = ?", req.Username).Count(&count)
-	if count > 0 {
+	// 检查用户名和邮箱是否已存在（行为/文案保持不变）
+	if userExistsBy(db, "username", req.Username) {
 		utils.Conflict(c, "用户名已存在")
 		return
 	}
-	db.Model(&models.User{}).Where("email = ?", req.Email).Count(&count)
-	if count > 0 {
+	if userExistsBy(db, "email", req.Email) {
 		utils.Conflict(c, "邮箱已被注册")
 		return
 	}
 
 	// 密码加密
-	hashedPassword, err := utils.HashPassword(req.Password)
-	if err != nil {
-		utils.InternalError(c, "密码加密失败")
+	hashedPassword, ok := hashPasswordOrAbort(c, req.Password)
+	if !ok {
 		return
 	}
 
@@ -486,7 +482,14 @@ func Logout(c *gin.Context) {
 		if err := models.AddToBlacklist(database.GetDB(), refreshHash, c.GetUint("user_id"), expiresAt); err != nil {
 			utils.SysError("auth", fmt.Sprintf("登出 refresh token 加入黑名单失败: %v", err))
 		}
+		// 关键：清掉「轮换宽限」缓存。否则该 token 若是刚被轮换掉的旧 token，
+		// 60 秒内再次提交会被宽限逻辑重放成一对新令牌，登出等于没登出
+		//（review/01-backend.md P2-2；deleteRotatedRefreshResult 此前从未被调用）。
+		deleteRotatedRefreshResult(refreshHash)
 	}
+	// 当前会话的任意历史轮换结果都属于该用户：登出时一并清除，
+	// 避免「客户端传的是新 token、旧 token 的宽限缓存仍在」导致重放绕吊销。
+	deleteRotatedRefreshResultsForUser(c.GetUint("user_id"))
 
 	utils.SuccessMessage(c, "已登出")
 }
@@ -521,33 +524,37 @@ func RefreshToken(c *gin.Context) {
 	// 检查 refresh token 是否在黑名单中
 	tokenHash := utils.SHA256Hash(req.RefreshToken)
 
+	// 用户状态 / token 版本校验必须在「宽限重放」之前：
+	// 否则改密/重置后 60 秒内仍可用旧 refresh token 重放出一对新令牌
+	//（review/01-backend.md P2-2 的延伸漏洞）。
+	var user models.User
+	if err := database.GetDB().First(&user, claims.UserID).Error; err != nil {
+		utils.Unauthorized(c, "用户不存在")
+		return
+	}
+	if !user.IsActive {
+		utils.Forbidden(c, "账户已被禁用")
+		return
+	}
+	if claims.Ver != user.TokenVersion {
+		deleteRotatedRefreshResult(tokenHash)
+		logRefreshReject(c, "token_version", claims.UserID)
+		utils.Unauthorized(c, "Refresh Token 已失效")
+		return
+	}
+
 	// 轮换宽限期：60 秒内重复提交同一旧 token（客户端丢了响应）→ 重放上次签发的一对令牌，
 	// 而不是 401。否则一次网络抖动就会让用户被迫重新登录。
+	// 注意：登出时会清空该用户的宽限缓存，因此黑名单仍能立即生效（见 Logout）。
 	if access, refresh, ok := lookupRotatedRefreshResult(tokenHash); ok {
 		logRefreshReplay(c, claims.UserID, refreshRotateGracePeriod)
 		utils.Success(c, gin.H{"access_token": access, "refresh_token": refresh})
 		return
 	}
 
+	// 黑名单（登出 / 已消费的旧 token）拒绝
 	if models.IsTokenBlacklisted(database.GetDB(), tokenHash) {
 		logRefreshReject(c, "blacklist", claims.UserID)
-		utils.Unauthorized(c, "Refresh Token 已失效")
-		return
-	}
-
-	var user models.User
-	if err := database.GetDB().First(&user, claims.UserID).Error; err != nil {
-		utils.Unauthorized(c, "用户不存在")
-		return
-	}
-
-	if !user.IsActive {
-		utils.Forbidden(c, "账户已被禁用")
-		return
-	}
-
-	// token 版本校验：改密/重置后旧 refresh token 同样失效
-	if claims.Ver != user.TokenVersion {
 		utils.Unauthorized(c, "Refresh Token 已失效")
 		return
 	}
@@ -575,7 +582,7 @@ func RefreshToken(c *gin.Context) {
 	}
 
 	// 记录本次轮换结果：旧 token 在 60 秒内再次提交时重放这一对（幂等）
-	storeRotatedRefreshResult(tokenHash, accessToken, newRefreshToken)
+	storeRotatedRefreshResult(tokenHash, user.ID, accessToken, newRefreshToken)
 
 	utils.Success(c, gin.H{
 		"access_token":  accessToken,
@@ -657,11 +664,9 @@ func VerifyCode(c *gin.Context) {
 		return
 	}
 
-	vc.MarkAsUsed()
-	if err := database.GetDB().Save(&vc).Error; err != nil {
-		utils.InternalError(c, "更新验证码状态失败")
-		return
-	}
+	// 这里只做「校验」，不消费验证码：注册接口（Register）要求 used=0 并在注册成功时消费。
+	// 旧实现此处 MarkAsUsed 会导致「先调 /verification/verify 再注册」必定失败（review/01 P2）。
+	// 防爆破仍由 checkVerificationLocked + RateLimit 中间件保证。
 	recordVerificationAttempt(req.Email, "register", clientIP, true)
 	utils.SuccessMessage(c, "验证成功")
 }
@@ -747,9 +752,8 @@ func ResetPassword(c *gin.Context) {
 		return
 	}
 
-	hashedPassword, err := utils.HashPassword(req.Password)
-	if err != nil {
-		utils.InternalError(c, "密码加密失败")
+	hashedPassword, ok := hashPasswordOrAbort(c, req.Password)
+	if !ok {
 		return
 	}
 

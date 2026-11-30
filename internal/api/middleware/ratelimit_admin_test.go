@@ -9,7 +9,9 @@ import (
 // 否则会出现「数据库里解封了、请求还是 429」。
 func TestResetMemoryLimiters(t *testing.T) {
 	rl := newMemRateLimiter(2, time.Minute)
-	if !rl.allow("1.2.3.4") || !rl.allow("1.2.3.4") {
+	first := rl.allow("1.2.3.4")
+	second := rl.allow("1.2.3.4")
+	if !first || !second {
 		t.Fatal("前两次应放行")
 	}
 	if rl.allow("1.2.3.4") {

@@ -59,15 +59,7 @@
         <n-tabs type="line" animated>
           <n-tab-pane name="codes" tab="邀请码列表">
             <!-- 全选 / 批量操作：公共组件（桌面在列表上方，手机固定在底部标签栏上方） -->
-            <BatchSelectBar
-              :total="selection.total.value"
-              :selected-count="selection.count.value"
-              :all-selected="selection.allSelected.value"
-              :indeterminate="selection.indeterminate.value"
-              label="个邀请码"
-              @toggle-all="selection.toggleAll"
-              @clear="selection.clear"
-            >
+            <BatchSelectBar :selection="selection" label="个邀请码">
               <n-button size="small" type="error" :disabled="!selection.count.value" @click="handleBatchDelete">
                 批量删除
               </n-button>
@@ -108,7 +100,12 @@
                 </div>
               </n-spin>
             </template>
-            <n-pagination class="list-pagination" v-model:page="codePage" :page-count="codeTotalPages" @update:page="fetchCodes" />
+            <list-pagination
+              v-model:page="codeTable.pagination.page"
+              :page-size="codeTable.pagination.pageSize"
+              :item-count="codeTable.pagination.itemCount"
+              @update:page="fetchCodes"
+            />
           </n-tab-pane>
 
           <n-tab-pane name="relations" tab="邀请记录">
@@ -132,7 +129,12 @@
                 </div>
               </n-spin>
             </template>
-            <n-pagination class="list-pagination" v-model:page="relPage" :page-count="relTotalPages" @update:page="fetchRelations" />
+            <list-pagination
+              v-model:page="relTable.pagination.page"
+              :page-size="relTable.pagination.pageSize"
+              :item-count="relTable.pagination.itemCount"
+              @update:page="fetchRelations"
+            />
           </n-tab-pane>
         </n-tabs>
       </n-space>
@@ -141,12 +143,15 @@
 </template>
 
 <script setup>
-import { ref, computed, h, onActivated, onMounted } from 'vue'
+import { ref, computed, h } from 'vue'
+import ListPagination from '../components/ListPagination.vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { NButton, NTag, NIcon, useMessage, useDialog } from 'naive-ui'
 import { SearchOutline, RefreshOutline } from '@vicons/ionicons5'
 import { listAdminInviteCodes, getAdminInviteStats, listAdminInviteRelations, deleteAdminInviteCode, toggleAdminInviteCode } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import { useBatchSelection } from '@/composables/useBatchSelection'
+import { useTable } from '@/composables/useTable'
 import BatchSelectBar from '@/components/BatchSelectBar.vue'
 import { formatCurrency } from '@/utils/amount'
 import { formatFullDateTime } from '@/utils/date'
@@ -157,18 +162,25 @@ const appStore = useAppStore()
 
 const search = ref('')
 const stats = ref({})
-const codes = ref([])
-const relations = ref([])
-const loadingCodes = ref(false)
-const loadingRels = ref(false)
-const codePage = ref(1)
-const relPage = ref(1)
-const codeTotalPages = ref(0)
-const relTotalPages = ref(0)
-const pageSize = 20
+
+// 两张独立列表（邀请码 / 邀请记录），各自一份 useTable 状态。
+// 后端返回 total，因此用 item-count 模式即可覆盖原来的 page-count 模式（每页固定 20 条）；
+// 搜索只作用于邀请码列表，记录列表无搜索参数——与原实现一致。
+const codeTable = useTable(listAdminInviteCodes, {
+  defaultPageSize: 20,
+  pageSizes: [20],
+  getParams: () => ({ search: search.value || undefined }),
+})
+const relTable = useTable(listAdminInviteRelations, { defaultPageSize: 20, pageSizes: [20] })
+const fetchCodes = codeTable.loadData
+const fetchRelations = relTable.loadData
+const codes = codeTable.tableData
+const relations = relTable.tableData
+const loadingCodes = codeTable.loading
+const loadingRels = relTable.loading
 
 // 全选 / 多选：全站统一实现（桌面表格与手机卡片共用同一份选择状态）
-const selection = useBatchSelection(() => codes.value)
+const selection = useBatchSelection(() => codeTable.tableData.value)
 // Naive 的表格要的是数组，这里做一层桥接，保证两边状态一致
 const checkedRowKeys = computed({
   get: () => [...selection.selectedKeys.value],
@@ -183,28 +195,6 @@ const fetchStats = async () => {
     const res = await getAdminInviteStats()
     stats.value = res.data || {}
   } catch {}
-}
-
-const fetchCodes = async () => {
-  loadingCodes.value = true
-  try {
-    const res = await listAdminInviteCodes({ page: codePage.value, page_size: pageSize, search: search.value || undefined })
-    codes.value = res.data?.items || []
-    codeTotalPages.value = Math.ceil((res.data?.total || 0) / pageSize)
-  } catch (e) {
-    message.error(e.message || '获取邀请码失败')
-  } finally { loadingCodes.value = false }
-}
-
-const fetchRelations = async () => {
-  loadingRels.value = true
-  try {
-    const res = await listAdminInviteRelations({ page: relPage.value, page_size: pageSize })
-    relations.value = res.data?.items || []
-    relTotalPages.value = Math.ceil((res.data?.total || 0) / pageSize)
-  } catch (e) {
-    message.error(e.message || '获取邀请记录失败')
-  } finally { loadingRels.value = false }
 }
 
 const handleToggle = async (code) => {
@@ -284,10 +274,8 @@ const relColumns = [
   { title: '时间', key: 'created_at', width: 160, render: (r) => formatFullDateTime(r.created_at) },
 ]
 
-onMounted(() => { fetchStats(); fetchCodes(); fetchRelations() })
-
-// KeepAlive 缓存激活时静默刷新数据（不清 loading 遮罩、不重置分页）
-onActivated(() => { fetchStats(); fetchCodes(); fetchRelations() })
+// 首屏加载 + KeepAlive 切回静默刷新（跳过首次 onActivated，避免首屏双拉）
+usePageLoad(() => { fetchStats(); fetchCodes(); fetchRelations() })
 </script>
 
 <style scoped>
@@ -296,8 +284,6 @@ onActivated(() => { fetchStats(); fetchCodes(); fetchRelations() })
 .stat-val { font-size: 22px; font-weight: 700; color: var(--text-color, #333); }
 .stat-lbl { font-size: 12px; color: var(--text-color-secondary, #999); margin-top: 2px; }
 
-/* 分页：桌面靠右，手机居中（App 里分页居中更自然） */
-.list-pagination { margin-top: 16px; justify-content: flex-end; }
 
 /* 手机端工具条：标题 + 搜索框各占一行，按钮自带一行并允许换行（不会横向溢出） */
 /* 卡片内容区在手机端无左右内边距，工具条不再用全局的 -12px 出血，避免越过卡片边界 */
@@ -307,13 +293,4 @@ onActivated(() => { fetchStats(); fetchCodes(); fetchRelations() })
 .invites-toolbar__actions .n-button { flex: 1 1 0; min-width: 0; }
 .invites-toolbar :deep(.n-input) { width: 100%; min-width: 0; }
 
-@media (max-width: 767px) {
-  /* 手机端左右留白与底部批量栏空间都由全局统一给（见 mobile-app-ui.css /
-     admin-mobile.css），页面不再自己加内边距 */
-  .stats-row { gap: 12px; justify-content: space-around; padding: 4px 0; }
-  .stat-val { font-size: 18px; }
-  .stat-item { min-width: 60px; }
-  .list-pagination { justify-content: center; }
-  /* 选中态与复选框让位已由公共层 mobile-app-ui.css 统一提供，页面不再各写一套 */
-}
 </style>

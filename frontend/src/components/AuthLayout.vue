@@ -33,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 
 const props = withDefaults(defineProps<{
   /** 品牌标语，如「高速稳定 · 全球节点」 */
@@ -49,12 +49,55 @@ const props = withDefaults(defineProps<{
 })
 
 const features = computed<string[]>(() => props.subtitle ?? [])
+
+/**
+ * 手机端键盘遮挡处理。
+ *
+ * `.auth-main` 是固定高度（100dvh）+ 内部滚动；iOS/Android 弹键盘时布局视口不变、
+ * 可视高度变小，聚焦的输入框和它下方的「登录/注册」按钮会被键盘盖住。
+ * 这里在视觉可视高度明显小于布局高度（≈键盘已弹出）时，把聚焦控件滚到可视区中间；
+ * 没弹键盘时保持原生行为（block:'nearest'），避免每次点输入框页面都跳。
+ */
+function isEditableTarget(el: EventTarget | null): el is HTMLElement {
+  if (!el || !(el instanceof HTMLElement)) return false
+  const tag = el.tagName
+  if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false
+  return !!el.closest('.auth-main')
+}
+
+let focusInHandler: ((e: FocusEvent) => void) | null = null
+
+onMounted(() => {
+  focusInHandler = (e: FocusEvent) => {
+    if (!isEditableTarget(e.target)) return
+    const el = e.target as HTMLElement
+    // 等键盘动画（iOS 约 250~300ms）结束后再滚，否则算出来的可视区还是旧的
+    window.setTimeout(() => {
+      const vv = window.visualViewport
+      const keyboardOpen = vv ? window.innerHeight - vv.height > 120 : false
+      try {
+        el.scrollIntoView({ block: keyboardOpen ? 'center' : 'nearest', behavior: keyboardOpen ? 'smooth' : 'auto' })
+      } catch {
+        el.scrollIntoView() // 老 WebView 不支持 options 参数
+      }
+    }, 280)
+  }
+  document.addEventListener('focusin', focusInHandler)
+})
+
+onBeforeUnmount(() => {
+  if (focusInHandler) document.removeEventListener('focusin', focusInHandler)
+})
 </script>
 
 <style scoped>
 .auth-layout {
+  /* 100vh 在移动端是「地址栏收起时」的高度：Safari/Chrome 地址栏展开时实际可视区更矮，
+     底部按钮会被压住。dvh 跟随动态视口；不支持的旧 WebView 回落到前面的 vh。 */
   height: 100vh;
+  height: 100dvh;
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   overflow: hidden;
 }
@@ -208,7 +251,7 @@ const features = computed<string[]>(() => props.subtitle ?? [])
 }
 
 /* ===== 移动端适配 ===== */
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
   .auth-brand-panel {
     display: none;
   }

@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -219,8 +218,7 @@ func AdminUnlockLogin(c *gin.Context) {
 		Identifier string `json:"identifier"` // 邮箱或用户名
 		IPAddress  string `json:"ip_address"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
+	if !bindJSONOrBadRequest(c, &req, false) {
 		return
 	}
 
@@ -368,9 +366,8 @@ func AdminClearAllRateLimits(c *gin.Context) {
 // AdminUnlockSuggestion 供前端在用户详情里判断「这个用户当前是否被限制」。
 // 返回该用户所有标识下的失败次数与最早失败时间，不修改任何数据。
 func AdminUnlockSuggestion(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		utils.BadRequest(c, "无效的用户ID")
+	id, ok := parseIDParamValue(c, "id", "无效的用户ID")
+	if !ok {
 		return
 	}
 	db := database.GetDB()

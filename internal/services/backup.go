@@ -39,22 +39,12 @@ func PerformBackup() (*BackupResult, error) {
 	timestamp := now.Format("20060102_150405")
 	dbBackupPath := filepath.Join(backupDir, fmt.Sprintf("cboard_backup_%s.db", timestamp))
 
-	// #nosec G304 -- srcPath is a fixed constant.
-	src, err := os.Open(srcPath)
-	if err != nil {
-		return nil, fmt.Errorf("打开数据库失败: %s", err.Error())
-	}
-	defer src.Close()
-
+	// 用 SQLite 的 VACUUM INTO 做在线一致性快照：
+	//   - 会包含当前 WAL 中尚未 checkpoint 的数据（直接复制 cboard.db 会漏掉）
+	//   - 不产生不一致的页；若源库已损坏，VACUUM INTO 会失败而不是产出坏备份
 	// #nosec G304 -- dbBackupPath is server-generated under fixed backups directory.
-	dst, err := os.Create(dbBackupPath)
-	if err != nil {
-		return nil, fmt.Errorf("创建备份文件失败: %s", err.Error())
-	}
-	defer dst.Close()
-
-	if _, err := io.Copy(dst, src); err != nil {
-		return nil, fmt.Errorf("备份失败: %s", err.Error())
+	if err := database.GetDB().Exec("VACUUM INTO ?", dbBackupPath).Error; err != nil {
+		return nil, fmt.Errorf("数据库快照失败（数据库可能已损坏或磁盘空间不足）: %s", err.Error())
 	}
 
 	zipPath := filepath.Join(backupDir, fmt.Sprintf("cboard_backup_%s.zip", timestamp))

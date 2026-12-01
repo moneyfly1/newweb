@@ -68,6 +68,8 @@ func (s *Scheduler) Start() {
 	s.startLoop("CleanExpiredTokens", 6*time.Hour, cleanExpiredTokensTask)
 	s.startLoop("CleanOldLogs", 1*time.Hour, cleanOldLogsTask)
 	s.startLoop("AutoBackup", 30*time.Minute, autoBackupTask)
+	// 每小时做一次 SQLite 完整性自检：尽早发现页损坏（本次线上事故即数据库 malformed 导致无法登录/订阅）
+	s.startLoop("DBIntegrityCheck", 1*time.Hour, dbIntegrityCheckTask)
 }
 
 // Stop gracefully shuts down all background loops.
@@ -508,6 +510,25 @@ func cleanOldLogFiles(retentionDays int) {
 	}
 }
 
+// dbIntegrityCheckTask 定期执行 PRAGMA quick_check。
+// 页面级损坏在 SQLite 里不会立刻报错，往往等到某次写入/读取才暴露（表现为登录/订阅 500）；
+// 每小时自检可以把「发现时间」提前到小时级，并通过 SysWarn 提醒管理员。
+func dbIntegrityCheckTask() {
+	var result string
+	if err := database.GetDB().Raw("PRAGMA quick_check").Scan(&result).Error; err != nil {
+		utils.SysWarn("database", fmt.Sprintf("数据库完整性检查执行失败: %v", err))
+		return
+	}
+	if result != "ok" {
+		if len(result) > 300 {
+			result = result[:300]
+		}
+		utils.SysWarn("database", "数据库完整性检查发现异常（请尽快从 backups 恢复）: "+result)
+		return
+	}
+	log.Printf("[DBIntegrity] quick_check ok")
+}
+
 var lastAutoBackupDate string
 
 // autoBackupTask checks if auto backup is enabled and if it's time to run.
@@ -545,7 +566,13 @@ func autoBackupTask() {
 	}
 
 	targetTime := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
-	if now.Before(targetTime) || now.After(targetTime.Add(35*time.Minute)) {
+	if now.Before(targetTime) {
+		return
+	}
+	// 原逻辑只允许在 target+35 分钟窗口内执行：一旦服务在窗口后才启动
+	// （升级、事故恢复、迁移），当天就不会再备份，可能连续多天没有可用恢复点。
+	// 现在改为「当天尚未备份就补一次」，仍由 lastAutoBackupDate 保证每天最多一次。
+	if now.After(targetTime.Add(35*time.Minute)) && lastAutoBackupDate == today {
 		return
 	}
 

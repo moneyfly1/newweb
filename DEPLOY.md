@@ -93,3 +93,24 @@ cd frontend && npx vue-tsc --noEmit && npm run build
 python3 scripts/dup_check.py
 ```
 CI（`.github/workflows/ci.yml`）包含 backend、frontend、duplicate-code gate 三个 job；staticcheck 为建议性不阻塞。
+
+## 9. 数据库损坏应急（2026-12-01 事故后新增）
+
+**症状**：大量登录/接口 500；应用日志出现 `database disk image is malformed`；`sqlite3 cboard.db "PRAGMA integrity_check;"` 报页损坏。
+
+**体检（只读，不改动）**：
+```bash
+cd /www/wwwroot/new.moneyfly.top
+bash scripts/db_recover.sh
+```
+
+**恢复（自动停服→保留故障库→选最新通过 quick_check 的备份→恢复→启动→自检）**：
+```bash
+bash scripts/db_recover.sh --apply
+```
+
+**当前防复发机制**：
+- 自动备份已改为 SQLite `VACUUM INTO` 在线一致性快照（旧实现直接复制主文件，可能漏 WAL/备份不一致）
+- 每小时 `PRAGMA quick_check`（日志 `[DBIntegrity] quick_check ok`），异常时 `SysWarn` 告警
+- 自动备份错过 03:00 窗口后会补跑，保证服务在窗口后启动/恢复的当天也有一份可用备份
+- 故障现场统一保留在 `/root/db-recovery-<时间>/`

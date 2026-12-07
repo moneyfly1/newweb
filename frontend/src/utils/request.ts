@@ -185,16 +185,10 @@ instance.interceptors.response.use(
     if (data.code !== 0) {
       return Promise.reject(new Error(data.message || '请求失败'))
     }
-    // 写操作成功后后端已轮换 CSRF token（单次使用设计）：
-    // 立即后台刷新缓存，避免下一次写操作用旧 token 触发 403+重取 的额外往返（造成卡顿）
-    const method = (response.config.method || 'get').toUpperCase()
-    const reqUrl = response.config.url || ''
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !reqUrl.endsWith('/csrf-token')) {
-      csrfTokenCache = ''
-      csrfTokenPromise = null
-      // 延迟到微任务后预取，避免与当前响应竞态；失败静默（下次请求再取）
-      queueMicrotask(() => { ensureCSRFToken().catch(() => {}) })
-    }
+    // CSRF token 在服务端有效期内保持稳定（2026-12 起取消「每请求轮换」），
+    // 写操作成功后无需清缓存重取，避免每次写操作都多一次 /csrf-token 请求。
+    // 只有 token 过期（1 小时）或服务重启导致内存 token 丢失时，下一次写操作才会 403，
+    // 由下方 403 分支清缓存、重取并重试一次自愈。
     return data
   },
   async (error) => {

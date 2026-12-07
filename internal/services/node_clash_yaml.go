@@ -621,6 +621,37 @@ func generateDefaultClashYAML(proxies []map[string]interface{}, allNames, realNa
 	sb.WriteString("  - DOMAIN-SUFFIX,youku.com," + grpStreamCN + "\n")
 	sb.WriteString("  - DOMAIN-SUFFIX,tencentvideo.com," + grpStreamCN + "\n")
 	sb.WriteString("  - DOMAIN-SUFFIX,qq.com," + grpStreamCN + "\n")
+	// 国外社媒 / AI 网站显式走代理。
+	// 放在 GEOIP,CN 之前：明文域名若解析到 CN IP，先被 GEOIP 判直连会访问失败。
+	for _, d := range []string{
+		"googleusercontent.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com",
+		"facebook.com", "fbcdn.net", "instagram.com", "cdninstagram.com", "threads.net",
+		"twitter.com", "x.com", "t.co", "telegram.me", "tdesktop.com",
+		"whatsapp.com", "whatsapp.net", "discord.com", "discordapp.com", "discordapp.net",
+		"tiktok.com", "tiktokcdn.com", "reddit.com", "redd.it", "line.me", "snapchat.com",
+		"oaistatic.com", "oaiusercontent.com", "sora.com", "anthropic.com", "claude.ai",
+		"claude.com", "claudeusercontent.com", "gemini.google.com", "bard.google.com",
+		"aistudio.google.com", "copilot.microsoft.com", "perplexity.ai", "midjourney.com",
+		"grok.com", "x.ai", "meta.ai", "mistral.ai",
+	} {
+		sb.WriteString("  - DOMAIN-SUFFIX," + d + "," + grpForeign + "\n")
+	}
+	// 中国社媒 / 常用服务显式直连
+	for _, d := range []string{
+		"weixin.qq.com", "weixin.com", "wechat.com", "qpic.cn",
+		"weibo.com", "weibo.cn", "sina.com.cn", "douyin.com", "iesdouyin.com",
+		"toutiao.com", "ixigua.com", "xiaohongshu.com", "xhscdn.com",
+		"bilivideo.com", "bilivideo.cn", "hdslb.com",
+		"taobao.com", "tmall.com", "alicdn.com", "alipay.com", "alipayobjects.com",
+		"jd.com", "360buyimg.com", "pinduoduo.com", "kuaishou.com",
+		"baidu.com", "bdstatic.com", "163.com", "126.net",
+		"zhihu.com", "zhimg.com", "douban.com", "youku.com", "iqiyi.com",
+		"tencent.com", "gtimg.com", "mi.com", "xiaomi.com", "sohu.com", "ifeng.com",
+		"csdn.net", "jianshu.com", "meituan.com", "dianping.com", "ctrip.com",
+		"12306.cn", "amap.com", "autonavi.com",
+	} {
+		sb.WriteString("  - DOMAIN-SUFFIX," + d + "," + grpChina + "\n")
+	}
 	// 国内网站直连
 	sb.WriteString("  - GEOIP,CN," + grpChina + "\n")
 	// 国外网站

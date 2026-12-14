@@ -108,8 +108,15 @@ func AdminCreateCustomNode(c *gin.Context) {
 			if typ := services.DetectNodeTypeFromLink(config); typ != "" {
 				protocol = typ
 			}
+			// 完整规范校验（vless encryption / REALITY short-id / 必填字段 …）：
+			// 不合规的链接一律拒绝入库，避免它被下发到所有客户端拖垮整份订阅。
+			if specErr := services.ValidateNodeSpec(protocol, config); specErr != nil {
+				utils.BadRequest(c, "配置链接不合规，已拒绝入库: "+specErr.Error())
+				return
+			}
 		} else {
-			warning = "配置链接无法解析（" + err.Error() + "），节点可能无法下发，请检查链接格式"
+			utils.BadRequest(c, "配置链接不合规，已拒绝入库: "+err.Error())
+			return
 		}
 	} else if domain != "" && port > 0 {
 		warning = "只填了域名/端口但没有配置链接，用户拿不到这个节点，请在「配置信息」里填入链接"
@@ -180,8 +187,17 @@ func AdminUpdateCustomNode(c *gin.Context) {
 			if typ := services.DetectNodeTypeFromLink(newConfig); typ != "" {
 				updates["protocol"] = typ
 			}
+			typ := node.Protocol
+			if v, ok := stringField(updates, "protocol"); ok && v != "" {
+				typ = v
+			}
+			if specErr := services.ValidateNodeSpec(typ, newConfig); specErr != nil {
+				utils.BadRequest(c, "配置链接不合规，已拒绝保存: "+specErr.Error())
+				return
+			}
 		} else {
-			warning = "配置链接无法解析（" + err.Error() + "），节点可能无法下发，请检查链接格式"
+			utils.BadRequest(c, "配置链接不合规，已拒绝保存: "+err.Error())
+			return
 		}
 	} else if _, hasDomain := updates["domain"]; hasDomain || updates["port"] != nil {
 		targetHost, targetPort := node.Domain, node.Port
@@ -409,20 +425,30 @@ func AdminImportCustomNodes(c *gin.Context) {
 		return
 	}
 
-	// 导入校验：只保留渲染器支持的协议、且关键字段完整的节点。
-	// 坏节点（未知协议/缺 server/缺端口）进库后会让客户端整份配置解析失败。
+	// 导入校验：只保留渲染器支持的协议、且**符合协议规范**的节点。
+	// 坏节点（未知协议 / 缺 server / 缺端口 / vless encryption 非法 …）进库后
+	// 会让客户端整份配置解析失败（一个坏节点 = 全部节点不可用），所以这里直接剔。
 	validNodes := nodes[:0]
 	skipped := 0
+	var skippedDetail []string
 	for _, n := range nodes {
 		if !isSupportedNodeProtocol(n.Type) || strings.TrimSpace(n.Name) == "" || n.Config == nil || strings.TrimSpace(*n.Config) == "" {
 			skipped++
+			continue
+		}
+		if err := services.ValidateNodeSpec(n.Type, *n.Config); err != nil {
+			skipped++
+			if len(skippedDetail) < 20 {
+				skippedDetail = append(skippedDetail, fmt.Sprintf("%s：%v", n.Name, err))
+			}
+			services.LogSpecRejection("custom-node-import", n, err)
 			continue
 		}
 		validNodes = append(validNodes, n)
 	}
 	nodes = validNodes
 	if len(nodes) == 0 {
-		utils.BadRequest(c, "没有通过校验的节点（协议不支持或参数缺失）")
+		utils.BadRequest(c, "没有通过校验的节点（协议不支持或参数不合规）")
 		return
 	}
 	db := database.GetDB()

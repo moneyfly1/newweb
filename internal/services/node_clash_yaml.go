@@ -18,6 +18,8 @@ func GenerateClashYAML(nodes []models.Node) string {
 // subscriptionName is used for the YAML `name` field (e.g. "到期: 2026-03-15").
 
 func GenerateClashYAMLWithDomain(nodes []models.Node, siteDomain string, subscriptionName string) string {
+	// 统一规范校验：不合规节点在这里剔除（Clash/Stash/Surge/… 全部走这一层）。
+	nodes = FilterSpecValidNodes(nodes, "clash")
 	var proxies []map[string]interface{}
 	var proxyNames []string
 	var infoNames []string
@@ -79,6 +81,7 @@ func GenerateClashYAMLWithDomain(nodes []models.Node, siteDomain string, subscri
 // Falls back to Clash YAML if the Stash template is not found.
 
 func GenerateStashYAMLWithDomain(nodes []models.Node, siteDomain string, subscriptionName string) string {
+	nodes = FilterSpecValidNodes(nodes, "stash")
 	var proxies []map[string]interface{}
 	var proxyNames []string
 	var infoNames []string

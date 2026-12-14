@@ -2,6 +2,7 @@ package services
 
 import (
 	"cboard/v2/internal/models"
+	"cboard/v2/internal/utils"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -14,9 +15,17 @@ import (
 func GenerateUniversalBase64(nodes []models.Node) string {
 	var links []string
 	for _, n := range nodes {
-		if n.Config != nil && *n.Config != "" {
-			links = append(links, strings.TrimSpace(*n.Config))
+		if n.Config == nil || strings.TrimSpace(*n.Config) == "" {
+			continue
 		}
+		// 这些格式把**原始链接**直接下发，所以这里必须再校验一次：
+		// 不然上游的脏链接会原样流到客户端（mihomo/Shadowrocket 直接报错）。
+		if err := ValidateNodeSpec(n.Type, *n.Config); err != nil {
+			utils.LogError("订阅生成(base64)剔除不合规节点: name=%q type=%s err=%v",
+				n.Name, n.Type, err)
+			continue
+		}
+		links = append(links, strings.TrimSpace(*n.Config))
 	}
 	return base64.StdEncoding.EncodeToString([]byte(strings.Join(links, "\n")))
 }

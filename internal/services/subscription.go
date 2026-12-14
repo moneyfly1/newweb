@@ -398,6 +398,7 @@ func formatSafeSingBoxTag(name string) string {
 
 // GenerateSurgeConfig generates Surge-compatible proxy list
 func GenerateSurgeConfig(nodes []models.Node, siteName string) string {
+	nodes = FilterSpecValidNodes(nodes, "surge")
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("# %s Surge Config\n", siteName))
 	sb.WriteString("[Proxy]\n")
@@ -518,6 +519,7 @@ func GenerateShadowrocketBase64(nodes []models.Node) string {
 
 // GenerateQuantumultXConfig generates a full QuantumultX configuration profile.
 func GenerateQuantumultXConfig(nodes []models.Node) string {
+	nodes = FilterSpecValidNodes(nodes, "quantumultx")
 	var proxyLines []string
 	for _, node := range nodes {
 		if node.Config == nil || *node.Config == "" {
@@ -674,6 +676,7 @@ func clashMapToQuantumultXLine(name string, m map[string]interface{}) string {
 
 // GenerateLoonConfig generates Loon-compatible proxy configuration.
 func GenerateLoonConfig(nodes []models.Node, siteName string) string {
+	nodes = FilterSpecValidNodes(nodes, "loon")
 	var proxyLines []string
 	var proxyNames []string
 	for _, node := range nodes {
@@ -770,6 +773,7 @@ func clashMapToLoonLine(name string, m map[string]interface{}) string {
 
 // GenerateSingBoxConfig generates SingBox JSON outbound configuration.
 func GenerateSingBoxConfig(nodes []models.Node) string {
+	nodes = FilterSpecValidNodes(nodes, "sing-box")
 	var outbounds []map[string]interface{}
 	var proxyNames []string
 	for _, node := range nodes {

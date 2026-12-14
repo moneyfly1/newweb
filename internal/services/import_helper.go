@@ -45,7 +45,14 @@ func FetchAndParseImport(src ImportSource) ([]models.Node, error) {
 	default:
 		return nil, ErrUnsupportedImportType
 	}
-	return ParseSubscriptionContent(content)
+	nodes, err := ParseSubscriptionContent(content)
+	if err != nil {
+		return nil, err
+	}
+	// 入库前最后一道闸：ParseSubscriptionContent 里已经按节点逐条校验过，
+	// 这里再兜一次（防止 parseClashSubscription 之类的分支漏检），
+	// 保证**写进库的节点一定符合协议规范**。
+	return FilterSpecValidNodes(nodes, "import"), nil
 }
 
 // FilterExistingNodesByName 按节点名过滤已存在的节点（节点导入去重用）

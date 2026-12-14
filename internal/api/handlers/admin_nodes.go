@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -63,6 +64,13 @@ func AdminCreateNode(c *gin.Context) {
 	if !bindJSONOrBadRequest(c, &req, true) {
 		return
 	}
+	// 入库前校验：不合规的节点直接拒绝，别让它进库（否则会拖垮整份订阅）。
+	if req.Config != nil && strings.TrimSpace(*req.Config) != "" {
+		if err := services.ValidateNodeSpec(req.Type, *req.Config); err != nil {
+			utils.BadRequest(c, "节点配置不合规，已拒绝入库: "+err.Error())
+			return
+		}
+	}
 	node := models.Node{
 		Name: req.Name, Region: req.Region, Type: req.Type, Status: req.Status,
 		Description: req.Description, Config: req.Config, IsRecommended: req.IsRecommended,
@@ -101,6 +109,20 @@ func AdminUpdateNode(c *gin.Context) {
 	if len(updates) == 0 {
 		utils.BadRequest(c, "无有效更新字段")
 		return
+	}
+	// 改配置/类型时同样先校验（未改 config 就不校验，避免历史脏数据卡住其它字段编辑）。
+	if rawCfg, ok := updates["config"]; ok && rawCfg != nil {
+		cfg, _ := rawCfg.(string)
+		typ := node.Type
+		if rawType, ok := updates["type"]; ok && rawType != nil {
+			typ, _ = rawType.(string)
+		}
+		if strings.TrimSpace(cfg) != "" {
+			if err := services.ValidateNodeSpec(typ, cfg); err != nil {
+				utils.BadRequest(c, "节点配置不合规，已拒绝保存: "+err.Error())
+				return
+			}
+		}
 	}
 	// 勾选「固定在线」时同步把状态置为在线：否则列表仍显示离线，管理员会以为没生效
 	if v, ok := updates["pinned_online"]; ok {

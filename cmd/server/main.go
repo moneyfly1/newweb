@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cboard/v2/internal/api/router"
+	"cboard/v2/internal/cache"
 	"cboard/v2/internal/config"
 	"cboard/v2/internal/database"
 	"cboard/v2/internal/models"
@@ -72,6 +73,10 @@ func main() {
 
 	// 回填节点来源订阅链接（兼容旧数据，source_index -> source_url）
 	services.GetConfigUpdateService().BackfillNodeSourceURLs()
+
+	// 启动时清一次订阅 payload 缓存：保证「换了校验规则/修了 bug 之后」不会继续
+	// 下发旧代码生成的（可能含不合规节点的）订阅内容。缓存只是加速，清掉无副作用。
+	cache.ClearAllSubscriptionCache()
 
 	// 启动节点自动更新定时任务
 	services.GetConfigUpdateService().StartSchedule()

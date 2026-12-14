@@ -172,6 +172,14 @@ func clashVLESSProxyToLink(proxy map[string]interface{}, name string) (string, s
 	if boolFromMap(proxy, "skip-cert-verify") {
 		q.Set("allowInsecure", "1")
 	}
+	if enc := strings.TrimSpace(stringFromMap(proxy, "encryption")); enc != "" && enc != "none" {
+		// 上游 Clash 节点里的 encryption：合法的（mlkem768x25519plus.*）要保留，
+		// 否则下游客户端连不上；非法的直接报错，让入库流程把这条节点剔掉。
+		if !IsValidVlessEncryption(enc) {
+			return "", "", fmt.Errorf("invalid vless encryption %q", truncateForLog(enc, 60))
+		}
+		q.Set("encryption", enc)
+	}
 	link := fmt.Sprintf("vless://%s@%s:%d", uuid, host, port)
 	if encoded := q.Encode(); encoded != "" {
 		link += "?" + encoded

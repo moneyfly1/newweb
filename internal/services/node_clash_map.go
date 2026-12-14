@@ -201,7 +201,12 @@ func VlessLinkToClashMap(link string, name string) (map[string]interface{}, erro
 	if q.Get("allowInsecure") == "1" || q.Get("insecure") == "1" {
 		m["skip-cert-verify"] = true
 	}
-	if enc := q.Get("encryption"); enc != "" && enc != "none" {
+	if enc := strings.TrimSpace(q.Get("encryption")); enc != "" && enc != "none" {
+		// 只放行内核认的值；非法值一律报错让上层剔除 —— 原样抄进订阅会让
+		// mihomo `invalid vless encryption value` 直接 fatal，一个坏节点拖垮全部。
+		if !IsValidVlessEncryption(enc) {
+			return nil, fmt.Errorf("invalid vless encryption %q", truncateForLog(enc, 60))
+		}
 		m["encryption"] = enc
 	}
 	return m, nil
@@ -910,34 +915,47 @@ func WireGuardLinkToClashMap(link string, name string) (map[string]interface{}, 
 // NodeConfigToClashMap converts a node's Config link to a Clash proxy map.
 
 func NodeConfigToClashMap(nodeType string, configLink string, nodeName string) (map[string]interface{}, error) {
-	switch nodeType {
+	var (
+		m   map[string]interface{}
+		err error
+	)
+	switch strings.ToLower(strings.TrimSpace(nodeType)) {
 	case "vmess":
-		return VmessLinkToClashMap(configLink, nodeName)
+		m, err = VmessLinkToClashMap(configLink, nodeName)
 	case "vless":
-		return VlessLinkToClashMap(configLink, nodeName)
+		m, err = VlessLinkToClashMap(configLink, nodeName)
 	case "trojan":
-		return TrojanLinkToClashMap(configLink, nodeName)
+		m, err = TrojanLinkToClashMap(configLink, nodeName)
 	case "ss":
-		return ShadowsocksLinkToClashMap(configLink, nodeName)
+		m, err = ShadowsocksLinkToClashMap(configLink, nodeName)
 	case "ssr":
-		return SSRLinkToClashMap(configLink, nodeName)
+		m, err = SSRLinkToClashMap(configLink, nodeName)
 	case "hysteria":
-		return HysteriaLinkToClashMap(configLink, nodeName)
-	case "hysteria2":
-		return Hysteria2LinkToClashMap(configLink, nodeName)
+		m, err = HysteriaLinkToClashMap(configLink, nodeName)
+	case "hysteria2", "hy2":
+		m, err = Hysteria2LinkToClashMap(configLink, nodeName)
 	case "tuic":
-		return TUICLinkToClashMap(configLink, nodeName)
+		m, err = TUICLinkToClashMap(configLink, nodeName)
 	case "socks5", "socks":
-		return SOCKSLinkToClashMap(configLink, nodeName)
+		m, err = SOCKSLinkToClashMap(configLink, nodeName)
 	case "http":
-		return HTTPLinkToClashMap(configLink, nodeName)
+		m, err = HTTPLinkToClashMap(configLink, nodeName)
 	case "anytls":
-		return AnytlsLinkToClashMap(configLink, nodeName)
+		m, err = AnytlsLinkToClashMap(configLink, nodeName)
 	case "wireguard":
-		return WireGuardLinkToClashMap(configLink, nodeName)
+		m, err = WireGuardLinkToClashMap(configLink, nodeName)
 	default:
 		return nil, fmt.Errorf("unsupported type: %s", nodeType)
 	}
+	if err != nil {
+		return nil, err
+	}
+	// 统一出口校验：无论哪个协议、哪条调用链（订阅各格式 / 健康探测 / 入库），
+	// 只要字段不合规就在这里拦下，调用方按「剔除 + 记日志」处理。
+	if err := ValidateProxySpec(m); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // sanitizeRealityShortID 校验并规范化 REALITY short-id：

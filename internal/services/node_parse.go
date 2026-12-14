@@ -2,6 +2,7 @@ package services
 
 import (
 	"cboard/v2/internal/models"
+	"cboard/v2/internal/utils"
 	"encoding/json"
 	"fmt"
 	"gopkg.in/yaml.v3"
@@ -260,7 +261,14 @@ func clashProxyToNode(proxy map[string]interface{}) (*models.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	return buildNode(name, strings.ToUpper(normalizedType)+" Node", normalizedType, link), nil
+	node := buildNode(name, strings.ToUpper(normalizedType)+" Node", normalizedType, link)
+	// 上游 Clash 订阅里的节点同样要过规范校验（不合规的不入库）。
+	if specErr := ValidateNodeSpec(node.Type, link); specErr != nil {
+		utils.LogError("上游 Clash 节点不合规，已剔除: name=%q type=%s err=%v",
+			node.Name, node.Type, specErr)
+		return nil, nil
+	}
+	return node, nil
 }
 
 type nodeLinkRule struct {
@@ -297,7 +305,19 @@ func parseNodeFromLine(line string) (*models.Node, error) {
 		if rule.condition != nil && !rule.condition(line) {
 			return nil, nil
 		}
-		return rule.parser(line)
+		node, err := rule.parser(line)
+		if err != nil || node == nil {
+			return node, err
+		}
+		// 入库前校验：不合规的节点不写进库（也就不会出现在任何格式的订阅里）。
+		if node.Config != nil {
+			if specErr := ValidateNodeSpec(node.Type, *node.Config); specErr != nil {
+				utils.LogError("上游节点不合规，已剔除: name=%q type=%s err=%v",
+					node.Name, node.Type, specErr)
+				return nil, nil
+			}
+		}
+		return node, nil
 	}
 	return nil, nil
 }
